@@ -12,6 +12,10 @@ defmodule AppWeb.GlobalFilesLive do
 
     {:ok,
      assign(socket,
+       selected_files: MapSet.new(),
+       bulk_dialog: nil,
+       upload_app: "",
+       upload_results: [],
        refresh_pending: nil,
        applications: [],
        app_labels: %{},
@@ -30,6 +34,11 @@ defmodule AppWeb.GlobalFilesLive do
        deleting_file: nil,
        editing_file: nil,
        file_tags_input: ""
+     )
+     |> allow_upload(:documents,
+       accept: :any,
+       max_entries: 5,
+       max_file_size: Storage.max_file_size()
      )}
   end
 
@@ -39,6 +48,8 @@ defmodule AppWeb.GlobalFilesLive do
     {:noreply,
      socket
      |> assign(
+       selected_files: MapSet.new(),
+       bulk_dialog: nil,
        refresh_pending: nil,
        file_view: if(params["view"] == "grid", do: "grid", else: "list"),
        file_search: file_param(params["search"], 200),
@@ -79,6 +90,111 @@ defmodule AppWeb.GlobalFilesLive do
       end
     else
       {:noreply, socket}
+    end
+  end
+
+  def handle_event("validate_files", params, socket),
+    do:
+      {:noreply,
+       assign(socket,
+         upload_app: app_param(Map.get(params, "application_id", socket.assigns.upload_app))
+       )}
+
+  def handle_event("cancel_upload", %{"ref" => ref}, socket) do
+    if Enum.any?(socket.assigns.uploads.documents.entries, &(&1.ref == ref)),
+      do: {:noreply, cancel_upload(socket, :documents, ref)},
+      else: {:noreply, socket}
+  end
+
+  def handle_event("upload_files", params, socket) do
+    {_done, pending} = uploaded_entries(socket, :documents)
+
+    with true <- pending == [],
+         {:ok, id} <- Ecto.UUID.cast(params["application_id"]),
+         {:ok, %Application{} = app} <-
+           Ash.get(Application, id, actor: socket.assigns.current_user) do
+      results =
+        consume_uploaded_entries(socket, :documents, fn %{path: path}, entry ->
+          result =
+            Storage.upload(
+              socket.assigns.current_user,
+              app.id,
+              path,
+              entry.client_name,
+              entry.client_type
+            )
+
+          {:ok, %{name: entry.client_name, success?: match?({:ok, _}, result)}}
+        end)
+
+      {:noreply, socket |> assign(upload_app: app.id, upload_results: results) |> load_files()}
+    else
+      _ ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "Choose one of your applications and wait for uploads to finish."
+         )}
+    end
+  end
+
+  def handle_event("toggle_file", %{"id" => id}, socket) do
+    if Enum.any?(socket.assigns.files, &(&1.id == id)) do
+      selected = socket.assigns.selected_files
+
+      selected =
+        if MapSet.member?(selected, id),
+          do: MapSet.delete(selected, id),
+          else: MapSet.put(selected, id)
+
+      {:noreply,
+       socket
+       |> assign(selected_files: selected)
+       |> stream(:files, socket.assigns.files, reset: true)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("select_page", _, socket),
+    do:
+      {:noreply,
+       socket
+       |> assign(selected_files: MapSet.new(Enum.map(socket.assigns.files, & &1.id)))
+       |> stream(:files, socket.assigns.files, reset: true)}
+
+  def handle_event("clear_selection", _, socket),
+    do:
+      {:noreply,
+       socket
+       |> assign(selected_files: MapSet.new())
+       |> stream(:files, socket.assigns.files, reset: true)}
+
+  def handle_event("open_bulk", %{"action" => action}, socket)
+      when action in ["delete", "tags"] do
+    {:noreply,
+     assign(socket, bulk_dialog: if(MapSet.size(socket.assigns.selected_files) > 0, do: action))}
+  end
+
+  def handle_event("confirm_bulk_delete", _, %{assigns: %{bulk_dialog: "delete"}} = socket),
+    do: run_global_bulk(socket, :delete)
+
+  def handle_event(
+        "bulk_tags",
+        %{"mode" => mode, "tags" => tags},
+        %{assigns: %{bulk_dialog: "tags"}} = socket
+      )
+      when mode in ["add", "remove", "replace"] do
+    case parse_tags_input(tags) do
+      {:ok, tags} ->
+        run_global_bulk(
+          socket,
+          {%{"add" => :add, "remove" => :remove, "replace" => :replace}[mode], tags}
+        )
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Invalid tags.")}
     end
   end
 
@@ -195,6 +311,7 @@ defmodule AppWeb.GlobalFilesLive do
     do:
       {:noreply,
        assign(socket,
+         bulk_dialog: nil,
          file_details: nil,
          deleting_file: nil,
          editing_file: nil,
@@ -202,6 +319,51 @@ defmodule AppWeb.GlobalFilesLive do
        )}
 
   def handle_event(_, _, socket), do: {:noreply, socket}
+
+  defp run_global_bulk(socket, action) do
+    ids = MapSet.to_list(socket.assigns.selected_files)
+
+    if length(ids) in 1..25 do
+      results =
+        Enum.map(ids, fn id ->
+          result =
+            with {:ok, file} <- authorized_file(socket.assigns.current_user, id) do
+              case action do
+                :delete ->
+                  Storage.delete(socket.assigns.current_user, file.id)
+
+                {mode, tags} ->
+                  case Storage.change_tags(
+                         socket.assigns.current_user,
+                         file.application_id,
+                         file.id,
+                         mode,
+                         tags
+                       ) do
+                    {:ok, _} -> :ok
+                    _ -> {:error, :unavailable}
+                  end
+              end
+            end
+
+          {id, result}
+        end)
+
+      failed = for {id, result} <- results, result != :ok, do: id
+
+      {:noreply,
+       socket
+       |> assign(bulk_dialog: nil, selected_files: MapSet.new(failed))
+       |> put_flash(
+         :info,
+         "#{length(ids) - length(failed)} files updated; #{length(failed)} failed."
+       )
+       |> load_files()
+       |> refresh_open_details()}
+    else
+      {:noreply, put_flash(socket, :error, "Select up to 25 files on this page.")}
+    end
+  end
 
   defp load_files(socket) do
     actor = socket.assigns.current_user
@@ -225,6 +387,11 @@ defmodule AppWeb.GlobalFilesLive do
         socket =
           socket
           |> assign(
+            selected_files:
+              MapSet.intersection(
+                socket.assigns.selected_files,
+                MapSet.new(Enum.map(result.files, & &1.id))
+              ),
             files: result.files,
             file_total: result.total,
             file_page: result.page,

@@ -1,5 +1,5 @@
 defmodule App.Storage.Browser do
-  @moduledoc "Read-only physical storage browsing within an owner's v2 application namespaces."
+  @moduledoc "Owner-authorized local storage and full connected-bucket browsing."
   alias App.Applications.Application
   alias App.Storage.Connection
 
@@ -26,6 +26,8 @@ defmodule App.Storage.Browser do
           &%{
             id: &1.id,
             name: &1.name,
+            bucket: &1.bucket,
+            server_managed?: Connection.server_managed?(&1),
             application_id: nil,
             application_name: "Reusable S3 connection",
             type: :s3
@@ -44,6 +46,11 @@ defmodule App.Storage.Browser do
     with {:ok, prefix} <- validate_prefix(prefix),
          {:ok, drives} <- drives(actor),
          %{} = drive <- Enum.find(drives, &(&1.id == id)) do
+      object_prefix =
+        if drive.type == :s3 and drive.server_managed?,
+          do: actor.id <> "/" <> prefix,
+          else: prefix
+
       result =
         case drive.type do
           :local ->
@@ -53,15 +60,60 @@ defmodule App.Storage.Browser do
             with {:ok, %Connection{} = conn} <- Ash.get(Connection, drive.id, actor: actor) do
               App.Storage.S3.list(
                 conn,
-                actor.id <> "/" <> prefix,
+                object_prefix,
                 cursor
               )
             end
         end
 
       case result do
-        {:ok, page} -> {:ok, Map.merge(page, %{drive: drive, prefix: prefix})}
-        _ -> {:error, :unavailable}
+        {:ok, page} ->
+          {:ok, Map.merge(page, %{drive: drive, prefix: prefix, object_prefix: object_prefix})}
+
+        _ ->
+          {:error, :unavailable}
+      end
+    else
+      _ -> {:error, :unavailable}
+    end
+  rescue
+    _ -> {:error, :unavailable}
+  end
+
+  def object_token(actor, connection_id, prefix, entry) do
+    Phoenix.Token.sign(AppWeb.Endpoint, "bucket-object", %{
+      user_id: actor.id,
+      connection_id: connection_id,
+      key: prefix <> entry.name,
+      size: entry.size
+    })
+  end
+
+  def download_object(actor, connection_id, token) do
+    with user when not is_nil(user) <- App.Accounts.active_user(actor),
+         {:ok, %{user_id: user_id, connection_id: ^connection_id, key: key, size: size}} <-
+           Phoenix.Token.verify(AppWeb.Endpoint, "bucket-object", token, max_age: 600),
+         true <-
+           user_id == user.id and is_integer(size) and size >= 0 and
+             size <= App.Storage.max_file_size(),
+         {:ok, %Connection{} = connection} <- Ash.get(Connection, connection_id, actor: user),
+         true <-
+           not Connection.server_managed?(connection) or String.starts_with?(key, user.id <> "/") do
+      path = Path.join(System.tmp_dir!(), "serve-bucket-" <> Ecto.UUID.generate())
+
+      try do
+        case App.Storage.S3.download(connection, key, path, size) do
+          :ok ->
+            {:ok, %{path: path, filename: Path.basename(key), size: size}}
+
+          _ ->
+            File.rm(path)
+            {:error, :unavailable}
+        end
+      rescue
+        _ ->
+          File.rm(path)
+          {:error, :unavailable}
       end
     else
       _ -> {:error, :unavailable}
@@ -72,7 +124,7 @@ defmodule App.Storage.Browser do
 
   defp validate_prefix(""), do: {:ok, ""}
 
-  defp validate_prefix(prefix) when is_binary(prefix) and byte_size(prefix) <= 400 do
+  defp validate_prefix(prefix) when is_binary(prefix) and byte_size(prefix) <= 1024 do
     parts = String.split(prefix, "/", trim: true)
 
     if String.ends_with?(prefix, "/") and not String.starts_with?(prefix, "/") and

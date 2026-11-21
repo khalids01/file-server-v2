@@ -3,7 +3,7 @@ defmodule App.Storage.S3 do
   @max_list_bytes 1024 * 1024
   @list_timeout_ms 10_000
   @max_list_entries 100
-  @max_prefix_bytes 512
+  @max_prefix_bytes 1024
   @max_cursor_bytes 1024
 
   @doc """
@@ -118,6 +118,8 @@ defmodule App.Storage.S3 do
   end
 
   # ---- ListObjectsV2 ----
+
+  defp normalize_prefix(""), do: {:ok, ""}
 
   defp normalize_prefix(prefix) when is_binary(prefix) do
     cond do
@@ -278,7 +280,7 @@ defmodule App.Storage.S3 do
   defp relative_entry(%{key: key, type: type} = entry, prefix) do
     decoded = URI.decode(key)
 
-    if String.starts_with?(decoded, prefix) do
+    if byte_size(decoded) <= 1024 and String.starts_with?(decoded, prefix) do
       relative = String.replace_prefix(decoded, prefix, "")
       segment = if type == :folder, do: String.trim_trailing(relative, "/"), else: relative
       size = Map.get(entry, :size, "0")

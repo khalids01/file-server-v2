@@ -67,6 +67,65 @@ defmodule AppWeb.GlobalFilesTest do
 
   # ---- storage entry point ----
 
+  test "Files uploads to a selected owned application and rejects a forged target", c do
+    {:ok, view, _} = live(login(build_conn(), c.owner), "/dashboard/files")
+    render_hook(view, "validate_files", %{"application_id" => c.other_app.id})
+
+    upload =
+      file_input(view, "#global-upload", :documents, [
+        %{name: "new-global.txt", content: "uploaded globally", type: "text/plain"}
+      ])
+
+    render_upload(upload, "new-global.txt")
+    other = user("upload-forged-#{Ecto.UUID.generate()}@example.com")
+    app = Ash.create!(App.Applications.Application, %{name: "Other", slug: "other"}, actor: other)
+    render_hook(view, "upload_files", %{"application_id" => app.id})
+    assert has_element?(view, "#flash-error", "Choose one of your applications")
+    assert Storage.files(other, app.id) == []
+    view |> form("#global-upload", %{application_id: c.other_app.id}) |> render_submit()
+    assert has_element?(view, "#global-upload-results", "Uploaded")
+    assert has_element?(view, "#global-stored-files", "new-global.txt")
+    assert Enum.any?(Storage.files(c.owner, c.other_app.id), &(&1.filename == "new-global.txt"))
+  end
+
+  test "Files bulk tags and confirmed deletion work across apps without selecting foreign files",
+       c do
+    other = user("bulk-other-#{Ecto.UUID.generate()}@example.com")
+    app = Ash.create!(App.Applications.Application, %{name: "Other", slug: "other"}, actor: other)
+    {:ok, foreign} = Storage.upload(other, app.id, c.source, "foreign.txt", "text/plain")
+    {:ok, view, _} = live(login(build_conn(), c.owner), "/dashboard/files")
+    render_hook(view, "toggle_file", %{"id" => foreign.id})
+    assert has_element?(view, "#global-selected-count", "0 selected")
+    view |> element("#global-select-page") |> render_click()
+    assert has_element?(view, "#global-selected-count", "2 selected")
+    view |> element("#global-bulk-tags") |> render_click()
+    view |> form("#global-bulk-tags-form", %{mode: "add", tags: "shared"}) |> render_submit()
+    assert "shared" in Ash.get!(Storage.StoredFile, c.first.id, actor: c.owner).tags
+    assert "shared" in Ash.get!(Storage.StoredFile, c.second.id, actor: c.owner).tags
+    view |> element("#global-select-page") |> render_click()
+    view |> element("#global-bulk-delete") |> render_click()
+    assert has_element?(view, "#global-bulk-delete-dialog")
+    assert length(Storage.files(c.owner, c.app.id)) == 1
+    view |> element("#global-confirm-bulk-delete") |> render_click()
+    assert Storage.files(c.owner, c.app.id) == []
+    assert Storage.files(c.owner, c.other_app.id) == []
+    assert [%{id: id}] = Storage.files(other, app.id)
+    assert id == foreign.id
+  end
+
+  test "failed global bulk deletions retain failed selection", c do
+    {:ok, path} = Storage.Local.path(c.first.object_key)
+    File.rm!(path)
+    File.ln_s!("/nonexistent-bulk-fixture", path)
+    {:ok, view, _} = live(login(build_conn(), c.owner), "/dashboard/files")
+    view |> element("#global-select-page") |> render_click()
+    view |> element("#global-bulk-delete") |> render_click()
+    view |> element("#global-confirm-bulk-delete") |> render_click()
+    assert has_element?(view, "#flash-info", "1 failed")
+    assert has_element?(view, "#global-selected-count", "1 selected")
+    assert Storage.files(c.owner, c.other_app.id) == []
+  end
+
   test "global listing spans applications and can narrow by application", c do
     result = Storage.global_files_page(c.owner)
     assert result.total == 2

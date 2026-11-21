@@ -44,7 +44,7 @@ Remaining:
 - Production verification (HTTPS, DATABASE_URL, secrets, persistent vault key,
   real SMTP/GitHub credentials, no real buckets in automated tests).
 
-Verification: 150 Elixir tests, 16 JavaScript tests, asset build and Ash schema checks.
+Verification: 159 Elixir tests, 16 JavaScript tests, asset build and Ash schema checks.
 Real-bucket and browser visual checks remain unverified.
 
 ## Event-driven refresh and verification — 2026-11-21
@@ -155,3 +155,38 @@ Verified: `mix precommit` passed (150 Elixir tests), 16 JavaScript tests passed,
 assets built, and Ash schema check passed. Disposable migration preservation
 rehearsal passed. No push or Command Code use for this change. Local runtime
 DB configuration was preserved; disposable PostgreSQL stopped after checks.
+
+
+## Saved connections and full bucket Files workflow — 2026-11-22
+
+Fixed an overly narrow S3 browser prefix that hid existing bucket objects. Owner-
+authorized connections now list bucket root, folders and continuation pages.
+Files has a Browse buckets view with drive selection, grid/list, page-local
+name filtering/sorting, private downloads and signature-verified image previews.
+Saving S3 immediately navigates to that new bucket even from another drive.
+A pending reusable-storage migration now produces an explicit migration message
+instead of an unhelpful save failure. The actual runtime DB was not inspected or
+migrated; tests use the disposable fixture database only.
+
+Added global Files upload/progress/cancel and current-page multi-select, bulk tag
+operations and confirmed deletion across owned applications, retaining failed
+selection. Tests cover forged targets/foreign files and partial failures. Raw
+bucket objects remain read-only; rename/move/copy/trash/crop/favorites are not
+implemented. No real bucket operations, Command Code, new JS or pushes performed.
+
+Verified save → new bucket → existing object with signed fixture requests, second
+page and folder navigation, authenticated/tamper/foreign-owner download rejection,
+image MIME validation, pending schema errors, uploads, cross-app bulk operations.
+Full checks recorded below. Browser host remains unavailable for visual QA.
+
+Server-environment credentials retain user-prefix isolation for listing and raw
+reads. Existing immutable reserved names identify those records, and user-supplied
+creation rejects the reserved name. A regression proves both filtering and
+pre-request rejection of an out-of-scope signed object token. User-entered bucket
+credentials get full-bucket read access as requested. No schema migration added.
+
+Final verification passed: `mix precommit` (159 Elixir tests), 16 JavaScript tests,
+assets build, Ash schema check and diff whitespace check. Provider-error rendering
+keeps the connection name/bucket visible; creation navigates without a redundant
+catalog query. Disposable PostgreSQL stopped after checks. Runtime credentials,
+actual DB contents and real buckets were not accessed. No push performed.

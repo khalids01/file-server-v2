@@ -30,26 +30,50 @@ The sidebar **Files** page (`/dashboard/files`) lists private ready files across
 your applications, with an application filter, search, tags, sorting, pagination,
 grid/list views, details, tag editing and confirmed deletion. Each mutation
 reauthorizes the file and uses its stored application ID. Private downloads and
-previews keep the same authentication rules. Upload and bulk tools remain on
-the application Files tab. Owner-scoped PubSub invalidations refresh open details
+previews keep the same authentication rules. Files also supports uploads to an
+owned application, progress/cancellation, current-page multi-select, bulk tag
+add/remove/replace and confirmed bulk deletion across applications. Uploads use
+the selected application’s current destination. Each bulk item is reauthorized;
+partial failures remain selected for retry. Owner-scoped PubSub invalidations refresh open details
 and listings without recurring polling.
 
 The sidebar **Storage** page (`/dashboard/storage`) lists local namespaces and
 user-owned reusable S3 connections. Browse the physical objects,
 navigate folders, refresh, and follow pagination. Object names can be generated
 IDs; use Files for original filenames and metadata. This browser is read-only:
-it does not import, delete, or download untracked objects. Use **Connect S3 storage** to create a connection without selecting or creating an application.
-Saving adds it to the drive catalog. Storage settings links let you select the
+it does not import or mutate untracked objects; private downloads and image previews are supported. Use **Connect S3 storage** to create a connection without selecting or creating an application.
+Saving immediately opens the newly connected bucket, even when another drive was open. Storage settings links let you select the
 same connection for new uploads in any of your applications and run its connection test.
 
+From **Files → Browse buckets** (`/dashboard/files/buckets`) you can choose any
+owned connection, browse the entire bucket (including objects created outside
+v2), navigate folders and all pagination pages, use grid/list views, sort or
+filter names on the current page, download objects and preview PNG/JPEG/GIF/WebP.
+The main Files view continues to search all tracked metadata; bucket page filters
+are explicitly page-local and do not claim to search an entire provider bucket.
+
 Local browsing stays under the configured private root/user/application path and
-rejects symlinks and traversal. S3 uses signed ListObjectsV2 restricted to the
-server-derived user prefix (with application subfolders), pages of up to 100 entries, URL-encoded
-keys and a bounded 1 MiB XML response. XML entities/DTDs are rejected and SAX
-parsing avoids creating atoms from provider element names. Bucket listing needs
-ListBucket permission; existing upload/download/delete permissions are separate.
-Neither v1 namespaces nor unrelated bucket objects are listed. These pages do
-support reusable user-owned connection records; credential rotation remains deferred.
+rejects symlinks and traversal. Connected-bucket listing authorizes the connection
+owner and uses signed ListObjectsV2 starting at bucket root. Root listing requires
+ListBucket permission for the bucket rather than only a v2 prefix. Connections
+created from the server's shared environment credentials remain user-prefix
+restricted for cross-account isolation. Their reserved immutable name identifies
+this origin, and manual creation cannot use that reserved name. Download checks
+enforce the same boundary even for a signed out-of-prefix object token. Pages contain
+up to 100 entries; XML responses are bounded to 1 MiB, reject DTDs/entities and use
+SAX without provider-name atoms. No real v1/provider data was accessed in tests.
+
+Raw object reads require the owner’s active session and an object token bound to
+that user, connection, key and listed size, expiring after ten minutes. Downloads
+use bounded private temporary files and the configured maximum file size; larger
+objects are labelled unavailable for download. Previews up to 10 MiB use verified
+image signatures, nosniff and sandbox headers; other data is an attachment. Reads
+reauthorize the connection and remove temporary files on success/failure. Bucket
+keys, credentials and provider errors never become public share links.
+
+V1 rename/move/copy, favorites, trash, crop and raw-object mutations are still not
+implemented. These controls are not shown as working actions. Untracked bucket
+objects are read-only; tracked v2 bulk deletion cannot target them.
 
 There are two access levels: regular users and operators (`operator: true`).
 Operators use `/dashboard/admin` to manage users and registration. That sidebar

@@ -90,8 +90,9 @@ resolve by their stable provider ID. Provider access/refresh tokens are discarde
 
 - `/dashboard`: application and API-key overview.
 - `/dashboard/applications`: application cards, empty state and creation dialog.
-- `/dashboard/files`: global private file manager across your applications.
-- `/dashboard/storage`: read-only local/S3 object browser within your v2 namespaces.
+- `/dashboard/files`: global private file manager, uploads and bulk actions across applications.
+- `/dashboard/files/buckets`: full connected-bucket browsing, folders, previews and downloads.
+- `/dashboard/storage`: read-only local/S3 object browser; saving S3 opens its bucket immediately.
 - `/dashboard/applications/:id`: application name/settings; `?tab=keys` manages scoped,
   thirty-day keys; `?tab=files` uploads, lists, downloads and deletes private files.
 - `/dashboard/profile`: full-width profile editor; GitHub or email-code sign-in.
@@ -153,7 +154,7 @@ after backend changes, without recurring dashboard polling.
   `S3_ALLOWED_HOSTS` on the server. HTTP is permitted only for those explicit hosts.
 
 Buckets must already exist. Upload/download/delete credentials need object Put/Get/Delete permissions.
-The Storage browser additionally needs bucket ListBucket permission for the user prefix.
+The Storage browser additionally needs bucket ListBucket permission at bucket root to browse all existing bucket files.
 **Test current storage** writes, checks and deletes a tiny object in the app's
 namespace; it does not list or import existing bucket contents. Changing the
 default destination affects new uploads only. Existing files retain their
@@ -181,7 +182,7 @@ mix ash.codegen --check
 node --test test/js/*_test.mjs
 ```
 
-Verified: **150 Elixir tests + 16 JavaScript tests**, warnings-as-errors app
+Verified: **159 Elixir tests + 16 JavaScript tests**, warnings-as-errors app
 compilation, assets and schema consistency. Coverage includes two-connection OTP
 consumption, failed mail revocation, TLS configuration, trusted/untrusted GitHub
 email linking, disabled routes, application ownership isolation, bans, key revocation and persisted

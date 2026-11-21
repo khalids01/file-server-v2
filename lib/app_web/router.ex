@@ -121,6 +121,8 @@ defmodule AppWeb.Router do
       live "/dashboard/applications/:id", DashboardLive, :application
       live "/dashboard/storage", StorageBrowserLive, :index
       live "/dashboard/storage/:id", StorageBrowserLive, :browse
+      live "/dashboard/files/buckets", StorageBrowserLive, :files_buckets
+      live "/dashboard/files/buckets/:id", StorageBrowserLive, :files_buckets
       live "/dashboard/files", GlobalFilesLive, :index
       live "/dashboard/profile", DashboardLive, :profile
       live "/dashboard/admin", OperatorLive, :index
@@ -134,6 +136,7 @@ defmodule AppWeb.Router do
 
     get "/files/:id/variants/:name", FileController, :variant
     get "/files/:id/download", FileController, :download
+    get "/storage/:id/object", FileController, :bucket_object
 
     get "/sign-in/otp", OtpController, :new
     post "/sign-in/otp", OtpController, :request_code

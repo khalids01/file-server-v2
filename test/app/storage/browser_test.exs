@@ -60,20 +60,33 @@ defmodule App.Storage.BrowserTest do
     }
   end
 
-  test "Storage connects S3 directly and displays the saved connection without provider calls",
+  test "saving S3 while inside another drive opens the new bucket",
        c do
-    {:ok, view, _} = live(c.login, "/dashboard/storage")
+    Req.Test.stub(:browser_s3, fn conn ->
+      assert [auth] = Plug.Conn.get_req_header(conn, "authorization")
+      assert auth =~ "new-fixture-key/"
+      assert URI.decode_query(conn.query_string)["prefix"] == ""
+
+      Plug.Conn.send_resp(
+        conn,
+        200,
+        "<ListBucketResult><Contents><Key>already-in-bucket.txt</Key><Size>4</Size></Contents></ListBucketResult>"
+      )
+    end)
+
+    {:ok, view, _} = live(c.login, "/dashboard/storage/local-#{c.app.id}")
+    render_async(view)
     view |> element("#storage-connect-s3") |> render_click()
     assert has_element?(view, "#storage-connect-form")
-    view |> form("#storage-connect-form", storage: connection_attrs()) |> render_submit()
-    refute has_element?(view, "#storage-connect-dialog")
+    result = view |> form("#storage-connect-form", storage: connection_attrs()) |> render_submit()
     connections = Storage.connections(c.owner, c.app.id)
     connection = Enum.find(connections, &(&1.name == "New IDrive storage"))
     assert connection
-    assert has_element?(view, "#storage-drive-#{connection.id}", "New IDrive storage")
-    assert has_element?(view, "#flash-info", "S3 connection saved")
-    refute render(view) =~ "new-fixture-key"
-    refute render(view) =~ "new-fixture-secret"
+    assert_redirect(view, "/dashboard/storage/#{connection.id}")
+    {:ok, opened, _} = follow_redirect(result, c.login)
+    render_async(opened)
+    assert has_element?(opened, "#storage-objects", "already-in-bucket.txt")
+    refute render(opened) =~ "new-fixture-secret"
     assert {:ok, plaintext} = App.Vault.decrypt(connection.credentials)
     assert Jason.decode!(plaintext)["secret_access_key"] == "new-fixture-secret"
 
@@ -108,7 +121,7 @@ defmodule App.Storage.BrowserTest do
     refute has_element?(view, "[name='storage[application_id]']")
     view |> form("#storage-connect-form", storage: connection_attrs()) |> render_submit()
     [connection] = Storage.connections(owner)
-    assert has_element?(view, "#storage-drive-#{connection.id}")
+    assert_redirect(view, "/dashboard/storage/#{connection.id}")
 
     [[ciphertext]] =
       App.Repo.query!("SELECT credentials FROM storage_connections WHERE id=$1", [
@@ -122,6 +135,176 @@ defmodule App.Storage.BrowserTest do
              "new-fixture-secret"
 
     assert {:ok, [%{type: :s3}]} = Browser.drives(owner)
+  end
+
+  test "pending connection migration produces an actionable form error", c do
+    App.Repo.query!("ALTER TABLE storage_connections ADD COLUMN application_id uuid")
+    {:ok, view, _} = live(c.login, "/dashboard/storage")
+    view |> element("#storage-connect-s3") |> render_click()
+    view |> form("#storage-connect-form", storage: connection_attrs()) |> render_submit()
+    assert has_element?(view, "#storage-connect-error", "mix ecto.migrate")
+    refute render(view) =~ "new-fixture-secret"
+  end
+
+  test "Files has full bucket folder navigation, pagination and page filters", c do
+    Req.Test.stub(:browser_s3, fn conn ->
+      q = URI.decode_query(conn.query_string)
+
+      body =
+        case q["prefix"] do
+          "" ->
+            "<ListBucketResult><Contents><Key>existing.txt</Key><Size>4</Size></Contents><CommonPrefixes><Prefix>photos/</Prefix></CommonPrefixes><IsTruncated>true</IsTruncated><NextContinuationToken>page2</NextContinuationToken></ListBucketResult>"
+
+          "photos/" ->
+            "<ListBucketResult><Contents><Key>photos/old.jpg</Key><Size>4</Size></Contents></ListBucketResult>"
+        end
+
+      body =
+        if q["continuation-token"] == "page2",
+          do:
+            "<ListBucketResult><Contents><Key>second-page.bin</Key><Size>4</Size></Contents></ListBucketResult>",
+          else: body
+
+      Plug.Conn.send_resp(conn, 200, body)
+    end)
+
+    {:ok, tracked, _} = live(c.login, "/dashboard/files")
+    assert has_element?(tracked, "#files-browse-buckets[href='/dashboard/files/buckets']")
+    {:ok, view, _} = live(c.login, "/dashboard/files/buckets/#{c.connection.id}")
+    render_async(view)
+    assert has_element?(view, "#app-sidebar a[aria-label='Files'][aria-current='page']")
+    assert has_element?(view, "#storage-objects", "existing.txt")
+    assert has_element?(view, "#storage-next[href*='page2']")
+    assert has_element?(view, "#storage-objects a[href*='photos']")
+    view |> element("#storage-next") |> render_click()
+    render_async(view)
+    assert has_element?(view, "#storage-objects", "second-page.bin")
+    refute has_element?(view, "#storage-objects", "existing.txt")
+    render_patch(view, "/dashboard/files/buckets/#{c.connection.id}")
+    render_async(view)
+    render_hook(view, "filter_objects", %{search: "missing", view: "grid", sort: "name"})
+    render_async(view)
+    assert has_element?(view, "#bucket-filter-empty")
+    render_patch(view, "/dashboard/files/buckets/#{c.connection.id}?prefix=photos%2F")
+    render_async(view)
+    assert has_element?(view, "#storage-objects", "old.jpg")
+    assert has_element?(view, "#storage-up[href*='/dashboard/files/buckets/']")
+  end
+
+  test "raw bucket downloads reauthorize signed object tokens and force safe content types", c do
+    Req.Test.stub(:browser_s3, fn conn ->
+      assert conn.method == "GET"
+      assert conn.request_path == "/browser-fixture/photos/old.txt"
+      Plug.Conn.send_resp(conn, 200, "old!")
+    end)
+
+    entry = %{name: "old.txt", size: 4}
+    token = Browser.object_token(c.owner, c.connection.id, "photos/", entry)
+    url = "/storage/#{c.connection.id}/object?" <> URI.encode_query(token: token, preview: "1")
+    conn = get(c.login, url)
+    assert response(conn, 200) == "old!"
+    assert get_resp_header(conn, "content-type") == ["application/octet-stream"]
+    assert [disposition] = get_resp_header(conn, "content-disposition")
+    assert disposition =~ "attachment"
+    assert get_resp_header(conn, "cache-control") == ["private, no-store"]
+    other = user("object-other-#{Ecto.UUID.generate()}@example.com")
+
+    other_login =
+      build_conn()
+      |> init_test_session(%{})
+      |> AshAuthentication.Phoenix.Plug.store_in_session(other)
+
+    assert get(other_login, url) |> response(404)
+
+    assert get(
+             c.login,
+             "/storage/#{Ecto.UUID.generate()}/object?" <> URI.encode_query(token: token)
+           )
+           |> response(404)
+
+    assert get(c.login, "/storage/#{c.connection.id}/object?token=forged") |> response(404)
+  end
+
+  test "raw image preview verifies bytes and is never served as HTML", c do
+    bytes = <<137, "PNG", 13, 10, 26, 10, 0, 0, 0, 0, 0, 0, 0, 0>>
+    Req.Test.stub(:browser_s3, fn conn -> Plug.Conn.send_resp(conn, 200, bytes) end)
+
+    token =
+      Browser.object_token(c.owner, c.connection.id, "", %{
+        name: "image.png",
+        size: byte_size(bytes)
+      })
+
+    conn =
+      get(
+        c.login,
+        "/storage/#{c.connection.id}/object?" <> URI.encode_query(token: token, preview: "1")
+      )
+
+    assert response(conn, 200) == bytes
+    assert get_resp_header(conn, "content-type") == ["image/png"]
+    assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+  end
+
+  test "server-environment connections cannot browse or read another account namespace", c do
+    previous = Application.get_env(:app, :storage_environment)
+    attrs = connection_attrs()
+
+    Application.put_env(:app, :storage_environment, %{
+      "S3_ENDPOINT" => attrs["endpoint"],
+      "S3_BUCKET" => attrs["bucket"],
+      "S3_REGION" => attrs["region"],
+      "S3_ACCESS_KEY_ID" => attrs["access_key_id"],
+      "S3_SECRET_ACCESS_KEY" => attrs["secret_access_key"]
+    })
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:app, :storage_environment, previous),
+        else: Application.delete_env(:app, :storage_environment)
+    end)
+
+    {:ok, connection} = Storage.environment_connection(c.owner, c.app.id)
+    calls = start_supervised!({Agent, fn -> 0 end})
+
+    Req.Test.stub(:browser_s3, fn conn ->
+      Agent.update(calls, &(&1 + 1))
+      assert URI.decode_query(conn.query_string)["prefix"] == c.owner.id <> "/"
+
+      Plug.Conn.send_resp(
+        conn,
+        200,
+        "<ListBucketResult><Contents><Key>#{c.owner.id}/mine.txt</Key><Size>4</Size></Contents><Contents><Key>another-account/secret.txt</Key><Size>4</Size></Contents></ListBucketResult>"
+      )
+    end)
+
+    assert {:ok, %{entries: [%{name: "mine.txt"}]}} = Browser.browse(c.owner, connection.id)
+
+    token =
+      Browser.object_token(c.owner, connection.id, "another-account/", %{
+        name: "secret.txt",
+        size: 4
+      })
+
+    assert {:error, _} = Browser.download_object(c.owner, connection.id, token)
+    assert Agent.get(calls, & &1) == 1
+
+    assert {:error, _} =
+             Storage.create_connection(c.owner, Map.put(attrs, "name", "S3 from environment"))
+  end
+
+  test "provider list failure keeps the saved connection visible with a useful error", c do
+    Req.Test.stub(:browser_s3, fn conn ->
+      Plug.Conn.send_resp(conn, 403, "secret provider detail")
+    end)
+
+    {:ok, view, _} = live(c.login, "/dashboard/files/buckets/#{c.connection.id}")
+    render_async(view)
+    assert has_element?(view, "#bucket-drive-summary", "IDrive fixture")
+    assert has_element?(view, "#bucket-drive-summary", "browser-fixture")
+    assert has_element?(view, "#storage-browser-error", "ListBucket")
+    refute render(view) =~ "secret provider detail"
+    assert Enum.any?(Storage.connections(c.owner), &(&1.id == c.connection.id))
   end
 
   test "drive catalog and physical local listings stay owner scoped", c do
@@ -167,8 +350,8 @@ defmodule App.Storage.BrowserTest do
     assert {:error, _} = Browser.browse(c.owner, "local-" <> c.app.id)
   end
 
-  test "S3 lists signed namespace-only entries, decoded names, folders and cursor", c do
-    prefix = c.owner.id <> "/"
+  test "S3 lists the full connected bucket with decoded names, folders and cursor", c do
+    prefix = ""
 
     Req.Test.stub(:browser_s3, fn conn ->
       query = URI.decode_query(conn.query_string)

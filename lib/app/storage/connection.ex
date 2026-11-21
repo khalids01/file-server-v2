@@ -7,6 +7,12 @@ defmodule App.Storage.Connection do
     authorizers: [Ash.Policy.Authorizer],
     notifiers: [App.DashboardNotifier]
 
+  # Connection names are immutable. This reserved name identifies existing and
+  # future server-environment credentials; manual creation cannot claim it.
+  @server_name "S3 from environment"
+  def server_name, do: @server_name
+  def server_managed?(%{name: name}), do: name == @server_name
+
   postgres do
     table "storage_connections"
     repo App.Repo

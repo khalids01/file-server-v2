@@ -340,8 +340,17 @@ defmodule App.Storage do
     _ -> {:error, "Application is unavailable."}
   end
 
-  def create_connection(actor, attrs) do
+  def create_connection(actor, attrs) when is_map(attrs) do
+    if is_binary(attrs["name"]) and String.trim(attrs["name"]) == Connection.server_name(),
+      do: {:error, "This connection name is reserved for server-provided storage."},
+      else: do_create_connection(actor, attrs)
+  end
+
+  def create_connection(_, _), do: {:error, "Check the connection fields."}
+
+  defp do_create_connection(actor, attrs) do
     with %{} = actor <- App.Accounts.active_user(actor),
+         :ok <- connection_schema_ready(),
          {:ok, endpoint} <- App.Storage.Endpoint.validate(attrs["endpoint"]),
          true <- valid?(attrs["bucket"], ~r/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
          true <- valid?(attrs["region"], ~r/^[a-z0-9-]{1,64}$/),
@@ -373,6 +382,22 @@ defmodule App.Storage do
     _ -> {:error, "Unable to save the storage connection."}
   end
 
+  defp connection_schema_ready do
+    case Repo.query(
+           "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'storage_connections' AND column_name = 'application_id')"
+         ) do
+      {:ok, %{rows: [[false]]}} ->
+        :ok
+
+      {:ok, %{rows: [[true]]}} ->
+        {:error,
+         "Storage database update required. Run mix ecto.migrate in your normal app environment, then save again."}
+
+      _ ->
+        {:error, "Storage database is unavailable. Try again shortly."}
+    end
+  end
+
   def environment_available? do
     env = environment()
 
@@ -385,14 +410,19 @@ defmodule App.Storage do
   def environment_connection(actor, app_id) do
     env = environment()
 
-    create_connection(actor, app_id, %{
-      "name" => "S3 from environment",
-      "endpoint" => env["S3_ENDPOINT"],
-      "bucket" => env["S3_BUCKET"],
-      "region" => env["S3_REGION"],
-      "access_key_id" => env["S3_ACCESS_KEY_ID"],
-      "secret_access_key" => env["S3_SECRET_ACCESS_KEY"]
-    })
+    with {:ok, %App.Applications.Application{}} <-
+           Ash.get(App.Applications.Application, app_id, actor: actor) do
+      do_create_connection(actor, %{
+        "name" => Connection.server_name(),
+        "endpoint" => env["S3_ENDPOINT"],
+        "bucket" => env["S3_BUCKET"],
+        "region" => env["S3_REGION"],
+        "access_key_id" => env["S3_ACCESS_KEY_ID"],
+        "secret_access_key" => env["S3_SECRET_ACCESS_KEY"]
+      })
+    else
+      _ -> {:error, "Application is unavailable."}
+    end
   end
 
   def test_connection(actor, app_id, nil) do

@@ -1,32 +1,52 @@
-<Layouts.app flash={@flash} current_user={@current_user} section="Storage">
+<Layouts.app flash={@flash} current_user={@current_user} section={@section}>
   <div class="mb-8 flex flex-wrap items-center justify-between gap-4">
     <div>
-      <h1 class="text-3xl font-bold">Storage</h1><p class="mt-2 text-sm text-muted-foreground">
-        Browse your applications’ private local drives and S3 buckets.
+      <h1 class="text-3xl font-bold">{@section}</h1><p class="mt-2 text-sm text-muted-foreground">
+        Browse connected buckets and local drives, including existing bucket objects.
       </p>
     </div>
     <div class="flex flex-wrap gap-2">
-      <.button navigate={~p"/dashboard/files"} variant="outline">Manage files</.button>
+      <.button id="bucket-tracked-files" navigate={~p"/dashboard/files"} variant="outline">Manage files</.button>
       <.button id="storage-connect-s3" phx-click="new_storage"><.icon name="hero-plus" />Connect S3 storage</.button>
     </div>
   </div>
   <p class="mb-6 text-sm text-muted-foreground">
-    Connect S3 storage here and browse your applications’ private storage. Object browsing is read-only; connection testing is available in application settings.
+    Connect S3 storage here and browse your applications’ private storage. Bucket browsing includes the entire bucket and is read-only. File downloads and previews require your signed-in account.
   </p>
+  <.form
+    for={to_form(%{})}
+    id="bucket-drive-picker"
+    phx-change="choose_drive"
+    class="mb-5 max-w-xl"
+  >
+    <.input
+      type="select"
+      name="drive"
+      label="Drive or bucket"
+      value={@drive_id || ""}
+      options={[
+        {"Choose drive or bucket", ""}
+        | Enum.map(@drives, &{&1.name <> " · " <> &1.application_name, &1.id})
+      ]}
+    />
+  </.form>
   <p :if={@error} id="storage-browser-error" role="alert" class="mb-4 text-destructive">
     {@error}
   </p>
   <div :if={!@drive_id} id="storage-drives" class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
     <p :if={@drives == []} id="storage-drives-empty">
-      Create an application to start using storage.
+      Connect an S3 bucket, or create an application for local files.
     </p>
     <.card :for={drive <- @drives} id={"storage-drive-#{drive.id}"} class="min-w-0 p-6">
       <h2 class="break-all font-semibold">{drive.name}</h2>
       <p class="my-3 break-all text-sm text-muted-foreground">
         {drive.application_name} · {if drive.type == :local, do: "Local", else: "S3-compatible"}
       </p>
+      <p :if={drive.type == :s3} class="mb-3 break-all text-sm text-muted-foreground">
+        Bucket: {drive.bucket}
+      </p>
       <div class="flex flex-wrap gap-2">
-        <.button navigate={browse_path(drive.id, "")}>Browse</.button><.button
+        <.button navigate={browse_path(@browser_base, drive.id, "")}>Browse</.button><.button
           navigate={
             if drive.type == :local,
               do: ~p"/dashboard/applications/#{drive.application_id}",
@@ -39,9 +59,9 @@
   </div>
   <.card :if={@drive_id} class="p-5 sm:p-7">
     <div class="mb-5 flex flex-wrap gap-3">
-      <.button navigate={~p"/dashboard/storage"} variant="outline">All drives</.button><.button
+      <.button navigate={@browser_base} variant="outline">All drives</.button><.button
         :if={@prefix != ""}
-        patch={browse_path(@drive_id, parent(@prefix))}
+        patch={browse_path(@browser_base, @drive_id, parent(@prefix))}
         variant="outline"
         id="storage-up"
       >Up</.button><.button
@@ -51,22 +71,116 @@
         id="storage-refresh"
       >Refresh</.button>
     </div>
+    <div :if={@selected_drive} id="bucket-drive-summary" class="mb-4">
+      <h2 class="break-all font-semibold">{@selected_drive.name}</h2>
+      <p :if={@selected_drive.type == :s3} class="mt-2 break-all text-sm text-muted-foreground">
+        Bucket: {@selected_drive.bucket}
+      </p>
+    </div>
     <p :if={@loading} id="storage-loading" role="status">Loading objects…</p>
     <div :if={@page}>
       <h2 class="break-all font-semibold">{@page.drive.name} · {@page.drive.application_name}</h2>
+      <p
+        :if={@page.drive.type == :s3 && @page.drive.server_managed?}
+        class="my-3 text-sm text-muted-foreground"
+      >
+        Server-provided storage is restricted to your account’s namespace. Connections created with your own credentials can browse the full bucket.
+      </p>
+      <p :if={@page.drive.type == :s3} class="my-2 break-all text-sm text-muted-foreground">
+        Bucket: {@page.drive.bucket}
+      </p>
+
       <p class="my-3 break-all text-sm text-muted-foreground">/{@page.prefix}</p>
-      <p :if={@page.entries == []} id="storage-objects-empty">No objects in this folder.</p>
-      <div id="storage-objects" class="divide-y divide-border">
+      <p :if={@page.entries == []} id="storage-objects-empty">
+        {if @page.drive.type == :s3 && @page.prefix == "",
+          do: "This bucket is empty.",
+          else: "No objects in this folder."}
+      </p>
+      <.form
+        for={to_form(%{}, as: :objects)}
+        id="bucket-filters"
+        phx-submit="filter_objects"
+        class="mb-4 grid gap-3 sm:grid-cols-4 sm:items-end"
+      >
+        <.input
+          name="search"
+          type="search"
+          label="Filter names on this page"
+          value={@object_search}
+          maxlength="200"
+        />
+        <.input
+          name="view"
+          type="select"
+          label="View"
+          value={@object_view}
+          options={[{"List", "list"}, {"Grid", "grid"}]}
+        />
+        <.input
+          name="sort"
+          type="select"
+          label="Sort this page"
+          value={@object_sort}
+          options={[{"Name", "name"}, {"Largest", "size"}]}
+        />
+        <.button>Apply</.button>
+      </.form>
+      <p
+        :if={@page.entries != [] && visible_entries(@page, @object_search, @object_sort) == []}
+        id="bucket-filter-empty"
+      >
+        No matches on this page. Clear the filter or continue to the next page.
+      </p>
+      <div
+        id="storage-objects"
+        data-view={@object_view}
+        class={
+          if @object_view == "grid",
+            do: "grid gap-4 sm:grid-cols-2 xl:grid-cols-3",
+            else: "divide-y divide-border"
+        }
+      >
         <div
-          :for={entry <- @page.entries}
-          class="flex min-w-0 flex-wrap items-center justify-between gap-3 py-3"
+          :for={entry <- visible_entries(@page, @object_search, @object_sort)}
+          class="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"
         >
           <.link
             :if={entry.type == :folder}
-            patch={browse_path(@drive_id, @prefix <> entry.name)}
-            class="break-all text-primary underline"
-          >{entry.name}</.link>
-          <span :if={entry.type == :file} class="min-w-0 break-all text-sm">{entry.name}</span>
+            patch={browse_path(@browser_base, @drive_id, @prefix <> entry.name)}
+            class="flex min-w-0 items-center gap-2 break-all text-primary underline"
+          ><.icon name="hero-folder" />{entry.name}</.link>
+          <div :if={entry.type == :file} class="min-w-0 flex-1">
+            <img
+              :if={
+                @page.drive.type == :s3 && @object_view == "grid" && image_entry?(entry) &&
+                  entry.size <= 10 * 1024 * 1024
+              }
+              src={object_url(@current_user, @page, entry, true)}
+              alt={entry.name}
+              loading="lazy"
+              class="mb-3 h-40 w-full rounded object-contain"
+            />
+            <p class="break-all text-sm">{entry.name}</p>
+            <div :if={@page.drive.type == :s3} class="mt-2 flex flex-wrap gap-2">
+              <.button
+                :if={entry.size <= App.Storage.max_file_size()}
+                href={object_url(@current_user, @page, entry)}
+                variant="outline"
+                aria-label={"Download " <> entry.name}
+              >Download</.button>
+              <span
+                :if={entry.size > App.Storage.max_file_size()}
+                class="text-xs text-muted-foreground"
+              >Exceeds server download limit ({div(App.Storage.max_file_size(), 1024 * 1024)} MB)</span>
+              <.link
+                :if={image_entry?(entry) && entry.size <= 10 * 1024 * 1024}
+                href={object_url(@current_user, @page, entry, true)}
+                target="_blank"
+                rel="noopener"
+                class="rounded-md border border-border px-3 py-2 text-sm"
+              >Preview</.link>
+            </div>
+          </div>
           <span class="text-xs text-muted-foreground">{if entry.type == :file,
             do: "#{entry.size} bytes",
             else: "Folder"}</span>
@@ -75,7 +189,13 @@
       <.button
         :if={@page.next_cursor}
         id="storage-next"
-        patch={browse_path(@drive_id, @prefix, @page.next_cursor)}
+        patch={
+          browse_path(@browser_base, @drive_id, @prefix, @page.next_cursor, %{
+            view: @object_view,
+            search: @object_search,
+            sort: @object_sort
+          })
+        }
         variant="outline"
         class="mt-5"
       >Next page</.button>

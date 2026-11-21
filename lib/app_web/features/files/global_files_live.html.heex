@@ -6,11 +6,50 @@
         Every private file across your applications. Download links require sign-in and file access.
       </p>
     </div>
+    <.button id="files-browse-buckets" navigate={~p"/dashboard/files/buckets"}><.icon name="hero-circle-stack" />Browse buckets</.button>
     <span id="global-files-total" class="text-xs text-muted-foreground">
       {if @file_total == 1, do: "1 file", else: "#{@file_total} files"}
     </span>
   </div>
 
+  <.card class="mb-5 p-5 sm:p-7">
+    <h2 class="mb-3 font-semibold">Upload files</h2>
+    <p class="mb-4 text-sm text-muted-foreground">
+      Choose an application. Uploads use its current local or S3 destination.
+    </p>
+    <.form
+      for={to_form(%{})}
+      id="global-upload"
+      phx-change="validate_files"
+      phx-submit="upload_files"
+      class="space-y-4"
+    >
+      <.input
+        name="application_id"
+        type="select"
+        label="Application"
+        value={@upload_app}
+        options={[{"Choose application", ""} | Enum.map(@applications, &{&1.name, &1.id})]}
+        required
+      />
+      <.file_upload
+        upload={@uploads.documents}
+        max_mb={div(App.Storage.max_file_size(), 1024 * 1024)}
+      />
+      <.button
+        id="global-upload-submit"
+        phx-disable-with="Uploading…"
+        disabled={@uploads.documents.entries == []}
+      >Upload files</.button>
+    </.form>
+    <ul id="global-upload-results" class="mt-3 space-y-1 text-sm">
+      <li :for={result <- @upload_results}>
+        {result.name} · {if result.success?,
+          do: "Uploaded",
+          else: "Upload failed. Reselect the file to retry."}
+      </li>
+    </ul>
+  </.card>
   <.card class="p-5 sm:p-7">
     <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
       <div
@@ -37,6 +76,25 @@
       </div>
     </div>
 
+    <div class="mb-3 flex flex-wrap items-center gap-2">
+      <.button id="global-select-page" phx-click="select_page" variant="outline">Select page</.button>
+      <.button id="global-clear-selection" phx-click="clear_selection" variant="ghost">Clear selection</.button>
+      <span id="global-selected-count">{MapSet.size(@selected_files)} selected</span>
+      <.button
+        :if={MapSet.size(@selected_files) > 0}
+        id="global-bulk-tags"
+        phx-click="open_bulk"
+        phx-value-action="tags"
+        variant="outline"
+      >Edit selected tags</.button>
+      <.button
+        :if={MapSet.size(@selected_files) > 0}
+        id="global-bulk-delete"
+        phx-click="open_bulk"
+        phx-value-action="delete"
+        variant="destructive"
+      >Delete selected</.button>
+    </div>
     <.form
       for={to_form(%{}, as: :files)}
       id="global-file-filters"
@@ -96,7 +154,7 @@
       id="global-files-empty"
       class="py-8 text-center text-sm text-muted-foreground"
     >
-      No files yet. Upload files from an application to see them here.
+      No application files yet. Upload above, or use Browse buckets to view files already stored in a connected bucket.
     </p>
 
     <div
@@ -124,6 +182,17 @@
             do: "flex w-full min-w-0 flex-col gap-3",
             else: "flex min-w-0 items-center gap-3"
         }>
+          <.button
+            id={"global-select-#{file.id}"}
+            phx-click="toggle_file"
+            phx-value-id={file.id}
+            variant="outline"
+            role="checkbox"
+            aria-checked={to_string(MapSet.member?(@selected_files, file.id))}
+            aria-label={"Select " <> file.filename}
+          ><.icon name={
+            if MapSet.member?(@selected_files, file.id), do: "hero-check", else: "hero-plus"
+          } /></.button>
           <.file_media file={file} view={@file_view} />
           <div class="min-w-0">
             <.button
@@ -288,5 +357,33 @@
         phx-click="confirm_delete_file"
       >Delete file</.button>
     </div>
+  </.dialog>
+  <.dialog
+    :if={@bulk_dialog == "delete"}
+    id="global-bulk-delete-dialog"
+    title="Delete selected files?"
+    description="Deletion is permanent. Failed files remain selected for retry."
+  >
+    <p class="mb-4">Delete {MapSet.size(@selected_files)} selected files?</p>
+    <.button variant="outline" phx-click="close_dialog">Cancel</.button>
+    <.button id="global-confirm-bulk-delete" variant="destructive" phx-click="confirm_bulk_delete">Delete files</.button>
+  </.dialog>
+  <.dialog
+    :if={@bulk_dialog == "tags"}
+    id="global-bulk-tags-dialog"
+    title="Edit selected tags"
+    description="Apply tags to the selected files across your applications."
+  >
+    <.form for={to_form(%{})} id="global-bulk-tags-form" phx-submit="bulk_tags" class="space-y-4">
+      <.input
+        name="mode"
+        type="select"
+        label="Action"
+        options={[{"Add", "add"}, {"Remove", "remove"}, {"Replace", "replace"}]}
+      />
+      <.input name="tags" type="textarea" label="Tags, one per line" />
+      <.button type="button" variant="outline" phx-click="close_dialog">Cancel</.button>
+      <.button>Apply tags</.button>
+    </.form>
   </.dialog>
 </Layouts.app>
