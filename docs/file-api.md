@@ -157,9 +157,11 @@ Metadata includes `processingState`, `processingError` and ready `variants` (`na
 `GET /api/v2/application/usage` requires `files:read` and accepts no query parameters. Returns `data.applicationId`, `files`, `originalBytes`, `previewBytes`, `reservedBytes`, `imagePending`, `imageFailed`, `cleanupPending`, and `pendingUploads`. Values are scoped to the credential application; account quota and other applications are excluded. See [operations](operations.md) for lifecycle meanings.
 
 
-Dashboard-created S3 connections (including iDrive e2) are configured under
-**Application → Settings → Connect S3 storage**. Enter the provider endpoint,
-bucket, region and credentials; save, then use **Test current storage**. Saving
-selects that application’s destination for new uploads. Existing files keep
+Dashboard-created S3 connections (including iDrive e2) belong to the signed-in user
+and can be created under **Storage → Connect S3 storage** without an application.
+Multiple owned applications can choose the same connection in their settings. Enter the provider endpoint,
+bucket, region and credentials; save, then select it in application settings and
+use **Test current storage**. Creating a connection from Storage does not change
+any application’s upload destination. Existing files keep
 their original destination. The connection test writes and removes its own tiny
 object; use dedicated provider resources for staging verification.

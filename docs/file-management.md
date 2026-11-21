@@ -35,23 +35,31 @@ the application Files tab. Owner-scoped PubSub invalidations refresh open detail
 and listings without recurring polling.
 
 The sidebar **Storage** page (`/dashboard/storage`) lists local namespaces and
-saved S3 connections grouped by application. Browse the physical objects,
+user-owned reusable S3 connections. Browse the physical objects,
 navigate folders, refresh, and follow pagination. Object names can be generated
 IDs; use Files for original filenames and metadata. This browser is read-only:
-it does not import, delete, or download untracked objects. Use **Connect S3 storage** to create a connection here for an owned application.
+it does not import, delete, or download untracked objects. Use **Connect S3 storage** to create a connection without selecting or creating an application.
 Saving adds it to the drive catalog. Storage settings links let you select the
-connection for new uploads and run the existing connection test.
+same connection for new uploads in any of your applications and run its connection test.
 
 Local browsing stays under the configured private root/user/application path and
 rejects symlinks and traversal. S3 uses signed ListObjectsV2 restricted to the
-server-derived user/application prefix, pages of up to 100 entries, URL-encoded
+server-derived user prefix (with application subfolders), pages of up to 100 entries, URL-encoded
 keys and a bounded 1 MiB XML response. XML entities/DTDs are rejected and SAX
 parsing avoids creating atoms from provider element names. Bucket listing needs
 ListBucket permission; existing upload/download/delete permissions are separate.
 Neither v1 namespaces nor unrelated bucket objects are listed. These pages do
-not introduce globally reusable connection records or credential rotation.
+support reusable user-owned connection records; credential rotation remains deferred.
 
 There are two access levels: regular users and operators (`operator: true`).
 Operators use `/dashboard/admin` to manage users and registration. That sidebar
 link is operator-only; promotion is explicit through `mix app.operator EMAIL`.
 Operator status does not grant access to another user's files or drives.
+
+
+The reusable-storage migration removes the obsolete connection application column.
+Existing connection IDs, owners, encrypted credentials, application selections and
+stored-file destinations remain unchanged. It is forward-only because a connection
+created without an application cannot be safely converted back to the old model;
+restoring a pre-migration backup is required for schema rollback. Keep the existing
+vault key when migrating. Run `mix ecto.migrate` in the normal app environment.

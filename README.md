@@ -143,7 +143,9 @@ after backend changes, without recurring dashboard polling.
   `S3_ENDPOINT`: enable **S3 from server environment** in the destination selector.
   Selecting it and saving copies the config into an encrypted destination record.
 - Alternatively, **Connect S3 storage** saves credentials entered in the dialog.
-  Both paths use path-style S3 requests, SigV4 signing and streamed transfers.
+  Connections belong to your account and can be selected by multiple applications.
+  Create them on Storage without creating an application first. Both paths use
+  path-style S3 requests, SigV4 signing and streamed transfers.
 - Provider endpoint suffixes supported by default: `amazonaws.com`, `idrivee2.com`,
   `r2.cloudflarestorage.com`, `digitaloceanspaces.com`, `backblazeb2.com`,
   `wasabisys.com`. Endpoints must be HTTPS and have no path, query or embedded
@@ -151,7 +153,7 @@ after backend changes, without recurring dashboard polling.
   `S3_ALLOWED_HOSTS` on the server. HTTP is permitted only for those explicit hosts.
 
 Buckets must already exist. Upload/download/delete credentials need object Put/Get/Delete permissions.
-The Storage browser additionally needs bucket ListBucket permission for the application prefix.
+The Storage browser additionally needs bucket ListBucket permission for the user prefix.
 **Test current storage** writes, checks and deletes a tiny object in the app's
 namespace; it does not list or import existing bucket contents. Changing the
 default destination affects new uploads only. Existing files retain their

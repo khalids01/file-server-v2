@@ -1,5 +1,5 @@
 defmodule App.Storage.Connection do
-  @moduledoc "Immutable, application-owned S3 destination with encrypted credentials."
+  @moduledoc "Immutable, user-owned reusable S3 destination with encrypted credentials."
   use Ash.Resource,
     otp_app: :app,
     domain: App.Storage,
@@ -17,7 +17,7 @@ defmodule App.Storage.Connection do
 
     create :create do
       primary? true
-      accept [:name, :endpoint, :bucket, :region, :credentials, :application_id]
+      accept [:name, :endpoint, :bucket, :region, :credentials]
       change relate_actor(:user)
     end
   end
@@ -28,7 +28,7 @@ defmodule App.Storage.Connection do
       authorize_if expr(user_id == ^actor(:id))
     end
 
-    # Only the storage service can create destinations, after validating the app and endpoint.
+    # Only the storage service can create destinations, after validating the active owner and endpoint.
     policy action_type(:create) do
       forbid_if always()
     end
@@ -49,7 +49,6 @@ defmodule App.Storage.Connection do
   end
 
   relationships do
-    belongs_to :application, App.Applications.Application, allow_nil?: false
     belongs_to :user, App.Accounts.User, allow_nil?: false
   end
 end

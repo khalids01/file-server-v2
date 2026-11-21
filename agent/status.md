@@ -131,3 +131,27 @@ for successful encrypted creation, invalid/foreign-app rejection and empty state
 Verified: 150 Elixir tests through `mix precommit`, 16 JavaScript tests, asset
 build and Ash codegen check passed. Used only disposable PostgreSQL and fixture
 credentials; no provider access. Browser visual verification remains unavailable.
+
+
+## Reusable user-owned S3 connections — 2026-11-22
+
+S3 connections no longer require or belong to an application. Storage creates them
+for the active user, including before any applications exist. All owned connections
+are selectable from each application's settings; another user's connections remain
+inaccessible. Files retain their original application namespace and destination.
+The physical S3 browser lists only the owning user's prefix, with app subfolders.
+
+The existing vault encrypts both access key ID and secret access key as ciphertext
+in PostgreSQL. Added a direct database assertion and decrypt verification for an
+application-free connection. No plaintext credential storage was introduced.
+
+Added a forward-only migration/snapshot removing connection.application_id. A
+seeded disposable pre-migration connection retained its ID, owner, ciphertext and
+application reference through the migration; temporary fixtures were removed.
+Runtime database migration is left to the operator's normal app environment;
+automated checks used only the disposable test database. No real provider access.
+
+Verified: `mix precommit` passed (150 Elixir tests), 16 JavaScript tests passed,
+assets built, and Ash schema check passed. Disposable migration preservation
+rehearsal passed. No push or Command Code use for this change. Local runtime
+DB configuration was preserved; disposable PostgreSQL stopped after checks.

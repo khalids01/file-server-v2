@@ -7,7 +7,6 @@ defmodule App.Storage.Browser do
     with user when not is_nil(user) <- App.Accounts.active_user(actor) do
       apps = Application |> Ash.Query.sort(name: :asc) |> Ash.read!(actor: user)
       connections = Ash.read!(Connection, actor: user)
-      labels = Map.new(apps, &{&1.id, &1.name})
 
       local =
         Enum.map(
@@ -27,8 +26,8 @@ defmodule App.Storage.Browser do
           &%{
             id: &1.id,
             name: &1.name,
-            application_id: &1.application_id,
-            application_name: Map.get(labels, &1.application_id),
+            application_id: nil,
+            application_name: "Reusable S3 connection",
             type: :s3
           }
         )
@@ -54,7 +53,7 @@ defmodule App.Storage.Browser do
             with {:ok, %Connection{} = conn} <- Ash.get(Connection, drive.id, actor: actor) do
               App.Storage.S3.list(
                 conn,
-                actor.id <> "/" <> drive.application_id <> "/" <> prefix,
+                actor.id <> "/" <> prefix,
                 cursor
               )
             end

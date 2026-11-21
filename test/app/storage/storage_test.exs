@@ -100,7 +100,7 @@ defmodule App.StorageTest do
     assert {:error, _} = Storage.test_connection(owner, app.id, nil)
   end
 
-  test "S3 credentials are encrypted and cross-application destination injection is rejected", %{
+  test "S3 credentials are encrypted and reusable across owned applications only", %{
     owner: owner,
     app: app
   } do
@@ -120,10 +120,22 @@ defmodule App.StorageTest do
         actor: owner
       )
 
-    assert {:error, _} = Ash.update(app2, %{storage_connection_id: connection.id}, actor: owner)
+    assert {:ok, _} = Ash.update(app, %{storage_connection_id: connection.id}, actor: owner)
+    assert {:ok, _} = Ash.update(app2, %{storage_connection_id: connection.id}, actor: owner)
+    assert Enum.any?(Storage.connections(owner, app2.id), &(&1.id == connection.id))
     outsider = user("s3-outsider@example.com")
     assert {:error, _} = Storage.create_connection(outsider, app.id, s3_attrs())
     assert {:error, _} = Ash.get(Storage.Connection, connection.id, actor: outsider)
+
+    other_app =
+      Ash.create!(App.Applications.Application, %{name: "Other user", slug: "other"},
+        actor: outsider
+      )
+
+    assert {:error, _} =
+             Ash.update(other_app, %{storage_connection_id: connection.id}, actor: outsider)
+
+    assert {:error, _} = Storage.test_connection(outsider, app.id, connection.id)
 
     assert {:error, _} =
              Storage.create_connection(
@@ -179,6 +191,17 @@ defmodule App.StorageTest do
     Ash.update!(app, %{storage_connection_id: connection.id}, actor: owner)
     assert {:ok, file} = Storage.upload(owner, app.id, source, "cloud.txt", "text/plain")
     assert file.connection_id == connection.id
+
+    second_app =
+      Ash.create!(App.Applications.Application, %{name: "Second", slug: "second"}, actor: owner)
+
+    Ash.update!(second_app, %{storage_connection_id: connection.id}, actor: owner)
+    assert :ok = Storage.test_connection(owner, second_app.id, connection.id)
+    {:ok, second_file} = Storage.upload(owner, second_app.id, source, "second.txt", "text/plain")
+    assert second_file.connection_id == file.connection_id
+    assert String.starts_with?(file.object_key, owner.id <> "/" <> app.id <> "/")
+    assert String.starts_with?(second_file.object_key, owner.id <> "/" <> second_app.id <> "/")
+    assert :ok = Storage.delete(owner, second_file.id)
     Ash.update!(app, %{storage_connection_id: nil}, actor: owner)
     assert {:ok, download} = Storage.download(owner, file.id)
     assert download.temporary?

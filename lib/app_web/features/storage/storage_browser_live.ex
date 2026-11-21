@@ -44,19 +44,11 @@ defmodule AppWeb.StorageBrowserLive do
   end
 
   def handle_event("new_storage", _, socket) do
-    apps = Enum.filter(socket.assigns.drives, &(&1.type == :local))
-
-    app_id =
-      case apps do
-        [app] -> app.application_id
-        _ -> ""
-      end
-
     {:noreply,
      assign(socket,
        show_storage: true,
        storage_error: nil,
-       storage_form: to_form(%{"application_id" => app_id}, as: :storage)
+       storage_form: to_form(%{}, as: :storage)
      )}
   end
 
@@ -72,7 +64,6 @@ defmodule AppWeb.StorageBrowserLive do
   def handle_event("create_storage", %{"storage" => attrs}, socket) when is_map(attrs) do
     case App.Storage.create_connection(
            socket.assigns.current_user,
-           attrs["application_id"],
            attrs
          ) do
       {:ok, _connection} ->
@@ -92,7 +83,7 @@ defmodule AppWeb.StorageBrowserLive do
          )}
 
       {:error, reason} ->
-        values = Map.take(attrs, ~w(application_id name endpoint bucket region))
+        values = Map.take(attrs, ~w(name endpoint bucket region))
 
         {:noreply,
          assign(socket,
@@ -100,7 +91,7 @@ defmodule AppWeb.StorageBrowserLive do
            storage_error:
              if(is_binary(reason),
                do: reason,
-               else: "Unable to save the connection. Check its fields and application."
+               else: "Unable to save the connection. Check its fields."
              )
          )}
     end

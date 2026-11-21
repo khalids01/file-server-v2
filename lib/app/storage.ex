@@ -95,8 +95,14 @@ defmodule App.Storage do
   defp normalize_tag(_), do: {:error, "Tags must be strings."}
 
   # ---- listing ----
-  def connections(actor, app_id),
-    do: Connection |> Ash.Query.filter(application_id == ^app_id) |> Ash.read!(actor: actor)
+  def connections(actor), do: Ash.read!(Connection, actor: actor)
+
+  def connections(actor, app_id) do
+    case Ash.get(App.Applications.Application, app_id, actor: actor) do
+      {:ok, %App.Applications.Application{}} -> connections(actor)
+      _ -> []
+    end
+  end
 
   def files(actor, app_id),
     do:
@@ -311,17 +317,31 @@ defmodule App.Storage do
   end
 
   # ---- connections ----
-  def valid_connection?(actor, app_id, nil), do: not is_nil(actor) and is_binary(app_id)
-
   def valid_connection?(actor, app_id, id) do
-    case Ash.get(Connection, id, actor: actor) do
-      {:ok, %Connection{application_id: ^app_id}} -> true
+    with {:ok, %App.Applications.Application{}} <-
+           Ash.get(App.Applications.Application, app_id, actor: actor) do
+      is_nil(id) or match?({:ok, %Connection{}}, Ash.get(Connection, id, actor: actor))
+    else
       _ -> false
     end
+  rescue
+    _ -> false
   end
 
+  # Application settings retain an ownership check before creating a reusable connection.
   def create_connection(actor, app_id, attrs) do
-    with {:ok, _} <- Ash.get(App.Applications.Application, app_id, actor: actor),
+    with {:ok, %App.Applications.Application{}} <-
+           Ash.get(App.Applications.Application, app_id, actor: actor) do
+      create_connection(actor, attrs)
+    else
+      _ -> {:error, "Application is unavailable."}
+    end
+  rescue
+    _ -> {:error, "Application is unavailable."}
+  end
+
+  def create_connection(actor, attrs) do
+    with %{} = actor <- App.Accounts.active_user(actor),
          {:ok, endpoint} <- App.Storage.Endpoint.validate(attrs["endpoint"]),
          true <- valid?(attrs["bucket"], ~r/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
          true <- valid?(attrs["region"], ~r/^[a-z0-9-]{1,64}$/),
@@ -340,15 +360,14 @@ defmodule App.Storage do
           endpoint: endpoint,
           bucket: attrs["bucket"],
           region: attrs["region"],
-          credentials: encrypted,
-          application_id: app_id
+          credentials: encrypted
         },
         actor: actor,
         authorize?: false
       )
     else
       {:error, message} when is_binary(message) -> {:error, message}
-      _ -> {:error, "Check the connection fields and application permissions."}
+      _ -> {:error, "Check the connection fields and account permissions."}
     end
   rescue
     _ -> {:error, "Unable to save the storage connection."}
@@ -401,8 +420,9 @@ defmodule App.Storage do
   end
 
   def test_connection(actor, app_id, id) do
-    with {:ok, %Connection{application_id: ^app_id} = conn} <-
-           Ash.get(Connection, id, actor: actor) do
+    with {:ok, %App.Applications.Application{}} <-
+           Ash.get(App.Applications.Application, app_id, actor: actor),
+         {:ok, %Connection{} = conn} <- Ash.get(Connection, id, actor: actor) do
       key = actor.id <> "/" <> app_id <> "/check-" <> Ecto.UUID.generate()
 
       result =

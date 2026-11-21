@@ -27,9 +27,13 @@
       </p>
       <div class="flex flex-wrap gap-2">
         <.button navigate={browse_path(drive.id, "")}>Browse</.button><.button
-          navigate={~p"/dashboard/applications/#{drive.application_id}"}
+          navigate={
+            if drive.type == :local,
+              do: ~p"/dashboard/applications/#{drive.application_id}",
+              else: ~p"/dashboard/applications"
+          }
           variant="outline"
-        >Storage settings</.button>
+        >{if drive.type == :local, do: "Storage settings", else: "Use in applications"}</.button>
       </div>
     </.card>
   </div>
@@ -83,15 +87,7 @@
     title="Connect S3 storage"
     description="Connect IDrive e2, Amazon S3, R2 or another S3-compatible provider. The bucket must already exist."
   >
-    <div :if={!Enum.any?(@drives, &(&1.type == :local))} id="storage-connect-no-app">
-      <p class="mb-4 text-sm text-muted-foreground">
-        Create an application first to give this storage connection an owner application.
-      </p>
-      <.button navigate={~p"/dashboard/applications"}>Create an application</.button>
-      <.button variant="outline" phx-click="close_storage">Cancel</.button>
-    </div>
     <.form
-      :if={Enum.any?(@drives, &(&1.type == :local))}
       for={@storage_form}
       id="storage-connect-form"
       phx-submit="create_storage"
@@ -105,20 +101,6 @@
       >
         {@storage_error}
       </p>
-      <.input
-        field={@storage_form[:application_id]}
-        type="select"
-        label="Application"
-        required
-        options={[
-          {"Choose application", ""}
-          | for(
-              drive <- @drives,
-              drive.type == :local,
-              do: {drive.application_name, drive.application_id}
-            )
-        ]}
-      />
       <.input
         field={@storage_form[:name]}
         label="Connection name"
@@ -151,7 +133,7 @@
         required
       />
       <p class="text-sm text-muted-foreground">
-        Credentials are encrypted. Saving adds the connection here; choose it in application settings to use it for new uploads. Path-style requests are used.
+        Credentials are encrypted. This connection belongs to your account. Any of your applications can select it for new uploads. Path-style requests are used.
       </p>
       <div class="flex justify-end gap-2">
         <.button type="button" variant="outline" phx-click="close_storage">Cancel</.button>
