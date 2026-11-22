@@ -219,17 +219,20 @@
         data-view={@object_view}
         class={
           if @object_view == "grid",
-            do: "grid gap-4 sm:grid-cols-2 xl:grid-cols-3",
+            do:
+              "grid grid-cols-2 content-start gap-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5",
             else: "divide-y divide-border"
         }
       >
         <div
           :for={entry <- visible_entries(@page, @object_search, @object_sort)}
+          data-entry-name={entry.name}
           class={
             if @object_view == "grid",
               do:
-                "flex min-w-0 flex-col gap-3 rounded-lg border border-border p-4 hover:bg-muted/30",
-              else: "flex min-w-0 items-center justify-between gap-3 p-3 hover:bg-muted/30"
+                "group relative min-w-0 rounded-xl border border-border/70 p-3 transition-colors hover:bg-muted/50",
+              else:
+                "group flex min-w-0 items-center gap-3 rounded-lg p-3 transition-colors hover:bg-muted/50"
           }
         >
           <.link
@@ -243,72 +246,122 @@
             }
             class={
               if @object_view == "grid",
-                do:
-                  "flex w-full min-w-0 flex-col items-center gap-3 break-all text-center font-medium",
-                else: "flex min-w-0 items-center gap-2 break-all font-medium"
-            }
-          ><.icon
-            name="hero-folder"
-            class={
-              if @object_view == "grid", do: "size-16 text-primary", else: "size-5 text-primary"
-            }
-          />{entry.name}</.link>
-          <div
-            :if={entry.type == :file}
-            class={
-              if @object_view == "grid", do: "w-full min-w-0 text-center", else: "min-w-0 flex-1"
+                do: "flex min-w-0 flex-col items-center gap-3 py-2",
+                else: "flex min-w-0 flex-1 items-center gap-3"
             }
           >
-            <.icon
-              :if={@object_view == "grid" && !image_entry?(entry)}
-              name="hero-document"
-              class="mx-auto mb-3 size-16 text-muted-foreground"
-            />
-            <img
-              :if={
-                @page.drive.type == :s3 && @object_view == "grid" && image_entry?(entry) &&
-                  entry.size <= 10 * 1024 * 1024
-              }
-              src={object_url(@current_user, @page, entry, true)}
-              alt={entry.name}
-              loading="lazy"
-              class="mb-3 h-40 w-full rounded object-contain"
-            />
-            <p class="break-all text-sm">{entry.name}</p>
-            <div
-              :if={@page.drive.type == :s3}
-              class={
-                if @object_view == "grid",
-                  do: "mt-2 flex flex-wrap justify-center gap-2",
-                  else: "mt-2 flex flex-wrap gap-2"
-              }
-            >
-              <.button
-                :if={entry.size <= App.Storage.max_file_size()}
-                href={object_url(@current_user, @page, entry)}
-                variant="outline"
-                aria-label={"Download " <> entry.name}
-                class="size-8 p-0"
-                title={"Download " <> entry.name}
-              ><.icon name="hero-arrow-down-tray" /></.button>
+            <span class={
+              if @object_view == "grid",
+                do: "flex h-28 w-full items-center justify-center rounded-lg bg-muted/30",
+                else: "flex size-10 shrink-0 items-center justify-center rounded bg-muted/30"
+            }>
+              <.icon
+                name="hero-folder"
+                class={
+                  if @object_view == "grid",
+                    do: "size-14 text-primary",
+                    else: "size-6 text-primary"
+                }
+              />
+            </span>
+            <span class="w-full truncate text-sm font-medium" title={entry.name}>{entry.name}</span>
+          </.link>
+          <button
+            :if={entry.type == :file && @page.drive.type == :s3 && image_entry?(entry)}
+            type="button"
+            phx-click="preview_image"
+            phx-value-name={entry.name}
+            aria-label={"Open image gallery for " <> entry.name}
+            class={
+              if @object_view == "grid",
+                do:
+                  "flex w-full min-w-0 flex-col items-center gap-3 rounded-lg py-2 text-center focus-visible:outline-2 focus-visible:outline-ring",
+                else:
+                  "flex min-w-0 flex-1 items-center gap-3 rounded text-left focus-visible:outline-2 focus-visible:outline-ring"
+            }
+          >
+            <span class={
+              if @object_view == "grid",
+                do:
+                  "flex h-28 w-full items-center justify-center overflow-hidden rounded-lg bg-muted/30",
+                else:
+                  "flex size-10 shrink-0 items-center justify-center overflow-hidden rounded bg-muted/30"
+            }>
+              <img
+                :if={previewable?(entry)}
+                src={object_url(@current_user, @page, entry, true)}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                class={
+                  if @object_view == "grid",
+                    do: "h-28 w-full object-contain",
+                    else: "size-10 object-cover"
+                }
+              />
+              <.icon
+                :if={!previewable?(entry)}
+                name="hero-photo"
+                class="size-9 text-muted-foreground"
+              />
+            </span>
+            <span class="min-w-0 w-full">
+              <span class="block truncate text-sm font-medium" title={entry.name}>{entry.name}</span>
               <span
-                :if={entry.size > App.Storage.max_file_size()}
-                class="text-xs text-muted-foreground"
-              >Exceeds server download limit ({div(App.Storage.max_file_size(), 1024 * 1024)} MB)</span>
-              <.link
-                :if={image_entry?(entry) && entry.size <= 10 * 1024 * 1024}
-                href={object_url(@current_user, @page, entry, true)}
-                target="_blank"
-                rel="noopener"
-                class="inline-flex size-8 items-center justify-center rounded-md hover:bg-muted"
-                aria-label={"Preview " <> entry.name}
-                title={"Preview " <> entry.name}
-              ><.icon name="hero-eye" /></.link>
-            </div>
+                :if={Map.get(entry, :variants, []) != []}
+                class="mt-1 inline-block rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+              >{length(image_versions(entry))} versions</span>
+            </span>
+          </button>
+          <div
+            :if={entry.type == :file && !(@page.drive.type == :s3 && image_entry?(entry))}
+            class={
+              if @object_view == "grid",
+                do: "flex min-w-0 flex-col items-center gap-3 py-2",
+                else: "flex min-w-0 flex-1 items-center gap-3"
+            }
+          >
+            <span class={
+              if @object_view == "grid",
+                do: "flex h-28 w-full items-center justify-center rounded-lg bg-muted/30",
+                else: "flex size-10 shrink-0 items-center justify-center rounded bg-muted/30"
+            }>
+              <.icon
+                name="hero-document"
+                class={
+                  if @object_view == "grid",
+                    do: "size-12 text-muted-foreground",
+                    else: "size-6 text-muted-foreground"
+                }
+              />
+            </span>
+            <p class="w-full truncate text-sm font-medium" title={entry.name}>{entry.name}</p>
           </div>
-          <span class="text-xs text-muted-foreground">{if entry.type == :file,
-            do: "#{entry.size} bytes",
-            else: "Folder"}</span>
+          <p class={
+            if @object_view == "grid",
+              do: "mt-1 truncate text-center text-xs text-muted-foreground",
+              else: "shrink-0 text-xs text-muted-foreground"
+          }>
+            {if entry.type == :file, do: format_bytes(entry.size), else: "Folder"}
+          </p>
+          <.button
+            :if={
+              entry.type == :file && @page.drive.type == :s3 &&
+                entry.size <= App.Storage.max_file_size()
+            }
+            href={object_url(@current_user, @page, entry)}
+            variant="ghost"
+            class={
+              if @object_view == "grid",
+                do:
+                  "absolute right-1 top-1 size-7 bg-card/90 p-0 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100",
+                else: "size-8 shrink-0 p-0"
+            }
+            aria-label={"Download " <> entry.name}
+            title={"Download " <> entry.name}
+          >
+            <.icon name="hero-arrow-down-tray" />
+          </.button>
         </div>
       </div>
       <.button
@@ -326,6 +379,91 @@
       >Next page</.button>
     </div>
   </.card>
+  <.dialog
+    :if={@image_preview && @page}
+    id="storage-image-gallery"
+    title={@image_preview.entry.name}
+    description="Image versions"
+    class="w-[calc(100vw-2rem)] max-w-4xl"
+  >
+    <div class="flex min-h-48 items-center justify-center overflow-hidden rounded-lg bg-muted/30 sm:min-h-72">
+      <img
+        :if={previewable?(@image_preview.active)}
+        id="storage-gallery-image"
+        src={@image_preview.active.preview_url}
+        alt={@image_preview.active.name}
+        class="max-h-[50dvh] w-full object-contain"
+      />
+      <p
+        :if={!previewable?(@image_preview.active)}
+        class="p-8 text-center text-sm text-muted-foreground"
+      >
+        {preview_notice(@image_preview.active)}
+      </p>
+    </div>
+    <div class="my-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0">
+        <p class="text-sm font-medium">{@image_preview.active.label}</p><p class="truncate text-xs text-muted-foreground">
+          {format_bytes(@image_preview.active.size)}
+        </p>
+      </div>
+      <.button
+        :if={@image_preview.active.size <= App.Storage.max_file_size()}
+        id="storage-gallery-download"
+        href={@image_preview.active.download_url}
+        variant="outline"
+      >
+        <.icon name="hero-arrow-down-tray" />Download
+      </.button>
+      <p
+        :if={@image_preview.active.size > App.Storage.max_file_size()}
+        class="text-xs text-muted-foreground"
+      >
+        Exceeds server download limit.
+      </p>
+    </div>
+    <div
+      id="storage-gallery-versions"
+      class="grid grid-cols-2 gap-2 sm:grid-cols-3"
+      role="group"
+      aria-label="Image versions"
+    >
+      <button
+        :for={version <- @image_preview.versions}
+        type="button"
+        phx-click="image_version"
+        phx-value-name={version.name}
+        aria-pressed={to_string(version.name == @image_preview.active.name)}
+        aria-label={version.label <> ": " <> version.name}
+        class={[
+          "flex min-w-0 items-center gap-2 rounded-lg border p-2 text-left transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring",
+          if(version.name == @image_preview.active.name,
+            do: "border-primary bg-primary/5",
+            else: "border-border"
+          )
+        ]}
+      >
+        <img
+          :if={previewable?(version)}
+          src={version.preview_url}
+          alt=""
+          loading="lazy"
+          class="size-10 shrink-0 rounded bg-muted object-contain"
+        />
+        <.icon
+          :if={!previewable?(version)}
+          name="hero-photo"
+          class="size-10 shrink-0 text-muted-foreground"
+        />
+        <span class="min-w-0"><span class="block truncate text-xs font-medium">{version.label}</span><span
+          class="block truncate text-xs text-muted-foreground"
+          title={version.name}
+        >{version.name}</span><span class="block text-xs text-muted-foreground">{format_bytes(
+          version.size
+        )}</span></span>
+      </button>
+    </div>
+  </.dialog>
   <.dialog
     :if={@show_storage}
     id="storage-connect-dialog"

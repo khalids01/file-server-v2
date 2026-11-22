@@ -60,10 +60,10 @@ defmodule App.Storage.Browser do
 
           :s3 ->
             with {:ok, %Connection{} = conn} <- Ash.get(Connection, drive.id, actor: actor) do
-              App.Storage.S3.list(
-                conn,
-                object_prefix,
-                cursor
+              App.Storage.ImageGroups.browse(
+                &App.Storage.S3.list(conn, object_prefix, &1),
+                cursor,
+                {actor.id, drive.id, object_prefix}
               )
             end
         end

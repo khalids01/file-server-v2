@@ -269,3 +269,33 @@ Tests used disposable PostgreSQL and stubbed S3 only. Browser access host remain
 unavailable; visual desktop/mobile/light/dark acceptance and real-provider checks
 remain pending. No new JavaScript, Command Code or push. Disposable DB stopped
 after verification; existing local development configuration preserved.
+
+## Grouped image cards and gallery — 2026-11-22
+
+Committed the preceding approved cleanup as 096dd8e using khalids01's configured
+author/committer identity; excluded existing config/dev.exs edits and did not push.
+Then implemented the requested Storage image presentation, following v1's grouped
+browser and preview source without reading v1 data or accessing actual buckets.
+
+Generated hash-ID image originals, WebP variants and placeholders now share one
+compact card in both list/grid. Clicking opens a wider native dialog with a large
+preview, labelled version thumbnails, selected-state controls, sizes and a private
+download for the active version. Gallery URLs remain stable while switching.
+Cards use v1-style thumbnail sizing, truncation, version counts, compact spacing
+and contextual download icons. No new JavaScript or dependencies.
+
+Grouping completes trailing families across provider page boundaries with bounded
+lookahead (four raw pages maximum), preserving unread entries in a signed cursor
+bound to owner/connection/prefix. Ordinary filenames, unrelated IDs and ambiguous
+multiple-original groups stay independent. Oversized previews and unsupported AVIF
+previews show download guidance. Existing object authorization/signature/size
+boundaries remain enforced; forged gallery names are ignored.
+
+Verified mix precommit (175 tests), then focused grouping/browser checks (28 tests,
+including an additional AVIF gallery case) and asset build. Coverage includes
+pagination continuity/bounds, cursor tampering/scope, single-card grouping,
+version selection, stable URLs, signed downloads, oversized preview, close and
+navigation reset. Browser access remains unavailable, so visual QA is pending.
+Disposable PostgreSQL was stopped after verification. Gallery work was committed
+at the user's request, excluding local config/dev.exs changes. No push or
+real-provider operations were performed.

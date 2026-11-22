@@ -14,6 +14,7 @@ defmodule AppWeb.StorageBrowserLive do
            do: "/dashboard/files/buckets",
            else: "/dashboard/storage"
          ),
+       image_preview: nil,
        location: nil,
        object_view: "list",
        object_search: "",
@@ -60,6 +61,7 @@ defmodule AppWeb.StorageBrowserLive do
               prefix: prefix,
               cursor: params["cursor"],
               page: nil,
+              image_preview: nil,
               error: nil
             )
 
@@ -84,6 +86,7 @@ defmodule AppWeb.StorageBrowserLive do
     {:noreply,
      assign(socket,
        show_storage: false,
+       image_preview: nil,
        storage_error: nil,
        storage_form: to_form(%{}, as: :storage)
      )}
@@ -141,7 +144,36 @@ defmodule AppWeb.StorageBrowserLive do
      )}
   end
 
-  def handle_event("refresh", _, socket), do: {:noreply, load_page(socket)}
+  def handle_event("preview_image", %{"name" => name}, socket) do
+    page = socket.assigns.page
+    entry = if page, do: Enum.find(page.entries, &(&1.name == name))
+
+    if page && page.drive.type == :s3 && entry && image_entry?(entry) do
+      versions =
+        Enum.map(image_versions(entry), fn version ->
+          version
+          |> Map.put(:preview_url, object_url(socket.assigns.current_user, page, version, true))
+          |> Map.put(:download_url, object_url(socket.assigns.current_user, page, version))
+        end)
+
+      {:noreply,
+       assign(socket, image_preview: %{entry: entry, active: hd(versions), versions: versions})}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("image_version", %{"name" => name}, socket) do
+    preview = socket.assigns.image_preview
+    version = if preview, do: Enum.find(preview.versions, &(&1.name == name))
+
+    if version,
+      do: {:noreply, assign(socket, image_preview: %{preview | active: version})},
+      else: {:noreply, socket}
+  end
+
+  def handle_event("refresh", _, socket),
+    do: {:noreply, socket |> assign(image_preview: nil) |> load_page()}
 
   def handle_info(:dashboard_changed, socket) do
     if socket.assigns.refresh_pending do
@@ -290,6 +322,41 @@ defmodule AppWeb.StorageBrowserLive do
   defp search_param(value) when is_binary(value), do: String.slice(value, 0, 200)
   defp search_param(_), do: ""
 
+  defp image_versions(entry) do
+    [
+      Map.put_new(
+        entry,
+        :label,
+        "Image · " <>
+          (entry.name |> Path.extname() |> String.trim_leading(".") |> String.upcase())
+      )
+      | Map.get(entry, :variants, [])
+    ]
+  end
+
+  defp previewable?(entry),
+    do:
+      image_entry?(entry) and String.downcase(Path.extname(entry.name)) != ".avif" and
+        entry.size <= min(10 * 1024 * 1024, App.Storage.max_file_size())
+
+  defp preview_notice(entry) do
+    if String.downcase(Path.extname(entry.name)) == ".avif",
+      do: "This format has no browser preview. Download it to view.",
+      else: "This image exceeds the preview limit. Download it to view."
+  end
+
+  defp format_bytes(size) when size < 1024, do: "#{size} B"
+  defp format_bytes(size) when size < 1024 * 1024, do: "#{Float.round(size / 1024, 1)} KB"
+  defp format_bytes(size), do: "#{Float.round(size / (1024 * 1024), 1)} MB"
+
   defp image_entry?(entry),
-    do: String.downcase(Path.extname(entry.name)) in [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+    do:
+      String.downcase(Path.extname(entry.name)) in [
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".avif"
+      ]
 end

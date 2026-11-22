@@ -7,6 +7,7 @@ defmodule AppWeb.UI.Dialog do
   attr :id, :string, required: true
   attr :title, :string, required: true
   attr :description, :string, default: nil
+  attr :class, :any, default: nil
   slot :inner_block, required: true
 
   def dialog(assigns) do
@@ -17,7 +18,7 @@ defmodule AppWeb.UI.Dialog do
       phx-mounted={JS.ignore_attributes("open")}
       aria-labelledby={@id <> "-title"}
       aria-describedby={@description && @id <> "-description"}
-      class="ui-dialog"
+      class={["ui-dialog", @class]}
     >
       <div class="mb-6 flex items-start justify-between gap-4">
         <div>

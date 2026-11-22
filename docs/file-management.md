@@ -67,6 +67,22 @@ Access-denied and missing-bucket responses are not retried. Errors distinguish
 timeout, connectivity, provider failure, denied access and missing buckets without
 exposing raw provider responses.
 
+Storage image cards follow the v1 browser layout: a compact thumbnail, truncated
+filename, readable size and version count. Generated image families (16/32/64 hex
+IDs with image extensions and optional `-placeholder`) appear once in list/grid.
+The original is preferred over WebP/placeholders. Ordinary similarly named files,
+different IDs and ambiguous families with multiple possible originals stay separate.
+Click the image to open a gallery with a large preview, selectable labelled versions
+and the selected version's private download. AVIF versions remain downloadable;
+AVIF inline previews are not enabled. Existing preview/download size limits apply.
+
+Grouping completes a family across provider page boundaries with at most four raw
+page reads, without scanning the bucket or probing each object. Signed continuation
+offsets bind to the owner, connection and prefix, preventing repeats or skipped
+unrelated entries on the following page. Requests fail safely if that lookahead
+budget cannot complete a family. Gallery events select only server-listed entries;
+each object's existing owner-bound signed URL and active-session check still apply.
+
 Local browsing stays under the configured private root/user/application path and
 rejects symlinks and traversal. Connected-bucket listing authorizes the connection
 owner and uses signed ListObjectsV2 starting at bucket root. Root listing requires

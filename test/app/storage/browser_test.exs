@@ -321,6 +321,134 @@ defmodule App.Storage.BrowserTest do
     assert has_element?(view, "#storage-objects-empty", "empty")
   end
 
+  test "bucket image family has one card and gallery switches between privately signed versions",
+       c do
+    names =
+      Enum.map(
+        ["-placeholder.jpg", "-placeholder.webp", ".jpg", ".webp"],
+        &("4c189e9c0f9267c1" <> &1)
+      )
+
+    Req.Test.stub(:browser_s3, fn conn ->
+      items =
+        Enum.map_join(names, fn name ->
+          "<Contents><Key>#{name}</Key><Size>12</Size></Contents>"
+        end)
+
+      Plug.Conn.send_resp(conn, 200, "<ListBucketResult>#{items}</ListBucketResult>")
+    end)
+
+    {:ok, view, _} = live(c.login, "/dashboard/storage/#{c.connection.id}?view=grid")
+    render_async(view)
+
+    assert has_element?(
+             view,
+             "#storage-objects [data-entry-name='4c189e9c0f9267c1.jpg']",
+             "4 versions"
+           )
+
+    refute has_element?(view, "#storage-objects [data-entry-name$='-placeholder.jpg']")
+    refute has_element?(view, "#storage-objects [data-entry-name='4c189e9c0f9267c1.webp']")
+    view |> element("#storage-objects button[phx-click='preview_image']") |> render_click()
+    assert has_element?(view, "#storage-image-gallery")
+
+    assert has_element?(
+             view,
+             "#storage-gallery-versions button[aria-pressed='true']",
+             "Original · JPG"
+           )
+
+    sources =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#storage-gallery-versions img")
+      |> LazyHTML.attribute("src")
+
+    view
+    |> element(
+      "#storage-gallery-versions button[phx-value-name='4c189e9c0f9267c1-placeholder.webp']"
+    )
+    |> render_click()
+
+    assert has_element?(view, "#storage-gallery-image[alt='4c189e9c0f9267c1-placeholder.webp']")
+
+    assert sources ==
+             view
+             |> render()
+             |> LazyHTML.from_fragment()
+             |> LazyHTML.query("#storage-gallery-versions img")
+             |> LazyHTML.attribute("src")
+
+    href =
+      view
+      |> element("#storage-gallery-download")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("a")
+      |> LazyHTML.attribute("href")
+      |> hd()
+
+    token = href |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query() |> Map.fetch!("token")
+
+    assert {:ok, %{user_id: user_id, connection_id: id, key: "4c189e9c0f9267c1-placeholder.webp"}} =
+             Phoenix.Token.verify(AppWeb.Endpoint, "bucket-object", token, max_age: 600)
+
+    assert user_id == c.owner.id
+    assert id == c.connection.id
+    render_hook(view, "image_version", %{name: "../foreign.jpg"})
+    assert has_element?(view, "#storage-gallery-image[alt='4c189e9c0f9267c1-placeholder.webp']")
+    render_hook(view, "close_dialog", %{})
+    refute has_element?(view, "#storage-image-gallery")
+    render_hook(view, "preview_image", %{name: "foreign.jpg"})
+    refute has_element?(view, "#storage-image-gallery")
+    render_patch(view, "/dashboard/storage/#{c.connection.id}?view=list")
+
+    assert has_element?(
+             view,
+             "#storage-objects[data-view='list'] [data-entry-name='4c189e9c0f9267c1.jpg']"
+           )
+
+    refute has_element?(view, "#storage-objects [data-entry-name$='-placeholder.jpg']")
+  end
+
+  test "AVIF stays grouped with download access when preview is unsupported", c do
+    Req.Test.stub(:browser_s3, fn conn ->
+      Plug.Conn.send_resp(
+        conn,
+        200,
+        "<ListBucketResult><Contents><Key>aaaaaaaaaaaaaaaa.avif</Key><Size>12</Size></Contents><Contents><Key>aaaaaaaaaaaaaaaa.webp</Key><Size>12</Size></Contents></ListBucketResult>"
+      )
+    end)
+
+    {:ok, view, _} = live(c.login, "/dashboard/storage/#{c.connection.id}")
+    render_async(view)
+    render_hook(view, "preview_image", %{name: "aaaaaaaaaaaaaaaa.avif"})
+    assert has_element?(view, "#storage-image-gallery", "no browser preview")
+    assert has_element?(view, "#storage-gallery-download")
+    render_hook(view, "image_version", %{name: "aaaaaaaaaaaaaaaa.webp"})
+    assert has_element?(view, "#storage-gallery-image[alt='aaaaaaaaaaaaaaaa.webp']")
+  end
+
+  test "gallery respects preview limits and navigation clears the selected image", c do
+    Req.Test.stub(:browser_s3, fn conn ->
+      Plug.Conn.send_resp(
+        conn,
+        200,
+        "<ListBucketResult><Contents><Key>large.jpg</Key><Size>11000000</Size></Contents></ListBucketResult>"
+      )
+    end)
+
+    {:ok, view, _} = live(c.login, "/dashboard/storage/#{c.connection.id}")
+    render_async(view)
+    render_hook(view, "preview_image", %{name: "large.jpg"})
+    assert has_element?(view, "#storage-image-gallery", "exceeds the preview limit")
+    refute has_element?(view, "#storage-gallery-image")
+    assert has_element?(view, "#storage-gallery-download")
+    render_patch(view, "/dashboard/storage")
+    refute has_element?(view, "#storage-image-gallery")
+  end
+
   test "raw bucket downloads reauthorize signed object tokens and force safe content types", c do
     Req.Test.stub(:browser_s3, fn conn ->
       assert conn.method == "GET"
