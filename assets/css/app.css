@@ -15,6 +15,8 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-muted: var(--muted);
@@ -31,6 +33,7 @@
 :root {
   color-scheme: light;
   --background: #fafafa; --foreground: #18181b; --card: #fff;
+  --popover: #fff; --popover-foreground: #18181b;
   --primary: #18181b; --primary-foreground: #fafafa;
   --muted: #f4f4f5; --muted-foreground: #71717a; --accent: #f4f4f5;
   --border: #e4e4e7; --input: #d4d4d8; --ring: #a1a1aa;
@@ -39,6 +42,7 @@
 .dark {
   color-scheme: dark;
   --background: #09090b; --foreground: #fafafa; --card: #111113;
+  --popover: #111113; --popover-foreground: #fafafa;
   --primary: #fafafa; --primary-foreground: #18181b;
   --muted: #1c1c1f; --muted-foreground: #a1a1aa; --accent: #27272a;
   --border: #27272a; --input: #3f3f46; --ring: #71717a;
@@ -49,6 +53,7 @@
   :root[data-theme="system"] {
     color-scheme: dark;
     --background: #09090b; --foreground: #fafafa; --card: #111113;
+    --popover: #111113; --popover-foreground: #fafafa;
     --primary: #fafafa; --primary-foreground: #18181b;
     --muted: #1c1c1f; --muted-foreground: #a1a1aa; --accent: #27272a;
     --border: #27272a; --input: #3f3f46; --ring: #71717a;
