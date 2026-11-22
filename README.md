@@ -16,15 +16,17 @@ Use the Elixir/Erlang versions pinned in `.tool-versions`. From `v2`:
 
 ```bash
 cd /home/khalid/Desktop/projects/saas/file-server/v2
-set -a
-source .env
-set +a
-mix setup
-mix phx.server
+./bin/dev
 ```
 
-`.env` is ignored by Git and is **not loaded automatically**. Source only your own
-trusted shell-compatible file. Restart Phoenix after changing credentials.
+`./bin/dev` loads this project's `.env` automatically on every launch, then starts
+Phoenix in development mode. It works from any directory using its absolute path.
+`.env` is ignored by Git; keep it a trusted shell-compatible file. Restart Phoenix
+after changing credentials. Plain `mix phx.server` still uses only exported shell
+variables. Tests never use this launcher or load `.env`.
+
+For first-time dependency/database setup, load your trusted environment and run
+`mix setup` once. Normal restarts only need `./bin/dev`.
 
 An exported `DATABASE_URL` overrides development host/port/database/credentials.
 For your existing PostgreSQL use a URL such as
@@ -148,9 +150,11 @@ after backend changes, without recurring dashboard polling.
   Create them on Storage without creating an application first. Both paths use
   path-style S3 requests, SigV4 signing and streamed transfers.
 - Provider endpoint suffixes supported by default: `amazonaws.com`, `idrivee2.com`,
+  numbered IDrive domains such as `idrivee2-28.com`,
   `r2.cloudflarestorage.com`, `digitaloceanspaces.com`, `backblazeb2.com`,
   `wasabisys.com`. Endpoints must be HTTPS and have no path, query or embedded
-  credentials. For custom/private MinIO hosts, explicitly set comma-separated
+  credentials. Pasting a hostname without a scheme automatically uses HTTPS.
+  For custom/private MinIO hosts, explicitly set comma-separated
   `S3_ALLOWED_HOSTS` on the server. HTTP is permitted only for those explicit hosts.
 
 Buckets must already exist. Upload/download/delete credentials need object Put/Get/Delete permissions.

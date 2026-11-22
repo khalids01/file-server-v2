@@ -69,6 +69,9 @@ defmodule AppWeb.GlobalFilesTest do
 
   test "Files uploads to a selected owned application and rejects a forged target", c do
     {:ok, view, _} = live(login(build_conn(), c.owner), "/dashboard/files")
+    refute has_element?(view, "#global-upload")
+    view |> element("#global-upload-open") |> render_click()
+    assert has_element?(view, "#global-upload-dialog")
     render_hook(view, "validate_files", %{"application_id" => c.other_app.id})
 
     upload =
@@ -86,6 +89,36 @@ defmodule AppWeb.GlobalFilesTest do
     assert has_element?(view, "#global-upload-results", "Uploaded")
     assert has_element?(view, "#global-stored-files", "new-global.txt")
     assert Enum.any?(Storage.files(c.owner, c.other_app.id), &(&1.filename == "new-global.txt"))
+  end
+
+  test "closing the upload modal clears queued files and allows reopening", c do
+    {:ok, view, _} = live(login(build_conn(), c.owner), "/dashboard/files")
+    view |> element("#global-upload-open") |> render_click()
+
+    upload =
+      file_input(view, "#global-upload", :documents, [
+        %{name: "queued.txt", content: "queued", type: "text/plain"}
+      ])
+
+    render_upload(upload, "queued.txt")
+    assert length(:sys.get_state(view.pid).socket.assigns.uploads.documents.entries) == 1
+
+    render_hook(view, "close_dialog", %{})
+    refute has_element?(view, "#global-upload-dialog")
+    view |> element("#global-upload-open") |> render_click()
+    assert has_element?(view, "#global-upload")
+    assert :sys.get_state(view.pid).socket.assigns.uploads.documents.entries == []
+  end
+
+  test "single-line tag filter accepts comma-separated tags", c do
+    {:ok, _} = Storage.change_tags(c.owner, c.app.id, c.first.id, :replace, ["finance", "paid"])
+    {:ok, view, _} = live(login(build_conn(), c.owner), "/dashboard/files")
+    assert has_element?(view, "input#global-file-tag-filters[type='text']")
+    view |> form("#global-file-filters", %{tags: "finance, paid"}) |> render_submit()
+    assert has_element?(view, "#global-stored-files", "alpha-report.txt")
+    refute has_element?(view, "#global-stored-files", "beta-image.png")
+    assert has_element?(view, "#global-file-tag-filters[value='finance, paid']")
+    refute has_element?(view, "#files-browse-buckets")
   end
 
   test "Files bulk tags and confirmed deletion work across apps without selecting foreign files",

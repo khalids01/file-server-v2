@@ -1,6 +1,7 @@
 defmodule AppWeb.UI.Dialog do
   @moduledoc "Shared styled modal with native focus containment and Escape support."
   use Phoenix.Component
+  alias Phoenix.LiveView.JS
   import AppWeb.UI.Button
   import AppWeb.UI.Icon
   attr :id, :string, required: true
@@ -13,6 +14,7 @@ defmodule AppWeb.UI.Dialog do
     <dialog
       id={@id}
       phx-hook="Dialog"
+      phx-mounted={JS.ignore_attributes("open")}
       aria-labelledby={@id <> "-title"}
       aria-describedby={@description && @id <> "-description"}
       class="ui-dialog"

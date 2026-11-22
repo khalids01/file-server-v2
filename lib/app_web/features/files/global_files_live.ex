@@ -14,6 +14,7 @@ defmodule AppWeb.GlobalFilesLive do
      assign(socket,
        selected_files: MapSet.new(),
        bulk_dialog: nil,
+       show_upload: false,
        upload_app: "",
        upload_results: [],
        refresh_pending: nil,
@@ -92,6 +93,9 @@ defmodule AppWeb.GlobalFilesLive do
       {:noreply, socket}
     end
   end
+
+  def handle_event("open_upload", _, socket),
+    do: {:noreply, assign(socket, show_upload: true, upload_results: [])}
 
   def handle_event("validate_files", params, socket),
     do:
@@ -202,7 +206,7 @@ defmodule AppWeb.GlobalFilesLive do
     search = file_param(params["search"], 200)
     sort = if params["sort"] in Storage.file_sorts(), do: params["sort"], else: "newest"
 
-    case parse_tags_input(params["tags"]) do
+    case parse_filter_tags(params["tags"]) do
       {:ok, tags} ->
         {:noreply,
          push_patch(socket,
@@ -307,16 +311,26 @@ defmodule AppWeb.GlobalFilesLive do
     end
   end
 
-  def handle_event("close_dialog", _, socket),
-    do:
-      {:noreply,
-       assign(socket,
-         bulk_dialog: nil,
-         file_details: nil,
-         deleting_file: nil,
-         editing_file: nil,
-         file_tags_input: ""
-       )}
+  def handle_event("close_dialog", _, socket) do
+    socket =
+      if socket.assigns.show_upload do
+        Enum.reduce(socket.assigns.uploads.documents.entries, socket, fn entry, acc ->
+          cancel_upload(acc, :documents, entry.ref)
+        end)
+      else
+        socket
+      end
+
+    {:noreply,
+     assign(socket,
+       show_upload: false,
+       bulk_dialog: nil,
+       file_details: nil,
+       deleting_file: nil,
+       editing_file: nil,
+       file_tags_input: ""
+     )}
+  end
 
   def handle_event(_, _, socket), do: {:noreply, socket}
 
@@ -519,6 +533,16 @@ defmodule AppWeb.GlobalFilesLive do
   defp file_tags_param(%{"tags" => tags}) when is_list(tags), do: Enum.filter(tags, &is_binary/1)
   defp file_tags_param(%{"tags" => tag}) when is_binary(tag), do: [tag]
   defp file_tags_param(_), do: []
+
+  defp parse_filter_tags(value) when is_binary(value) do
+    value
+    |> String.split(~r/[,\r\n]+/, trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Storage.validate_tags_filter()
+  end
+
+  defp parse_filter_tags(value), do: parse_tags_input(value)
 
   defp parse_tags_input(nil), do: {:ok, []}
   defp parse_tags_input(""), do: {:ok, []}

@@ -1,18 +1,8 @@
 <Layouts.app flash={@flash} current_user={@current_user} section={@section}>
   <div class="mb-8 flex flex-wrap items-center justify-between gap-4">
-    <div>
-      <h1 class="text-3xl font-bold">{@section}</h1><p class="mt-2 text-sm text-muted-foreground">
-        Browse connected buckets and local drives, including existing bucket objects.
-      </p>
-    </div>
-    <div class="flex flex-wrap gap-2">
-      <.button id="bucket-tracked-files" navigate={~p"/dashboard/files"} variant="outline">Manage files</.button>
-      <.button id="storage-connect-s3" phx-click="new_storage"><.icon name="hero-plus" />Connect S3 storage</.button>
-    </div>
+    <h1 class="text-3xl font-bold">{@section}</h1>
+    <.button id="storage-connect-s3" phx-click="new_storage"><.icon name="hero-plus" />Connect S3 storage</.button>
   </div>
-  <p class="mb-6 text-sm text-muted-foreground">
-    Connect S3 storage here and browse your applications’ private storage. Bucket browsing includes the entire bucket and is read-only. File downloads and previews require your signed-in account.
-  </p>
   <.form
     for={to_form(%{})}
     id="bucket-drive-picker"
@@ -26,7 +16,10 @@
       value={@drive_id || ""}
       options={[
         {"Choose drive or bucket", ""}
-        | Enum.map(@drives, &{&1.name <> " · " <> &1.application_name, &1.id})
+        | Enum.map(
+            @drives,
+            &{if(&1.type == :local, do: &1.application_name <> " · Local", else: &1.name), &1.id}
+          )
       ]}
     />
   </.form>
@@ -58,39 +51,134 @@
     </.card>
   </div>
   <.card :if={@drive_id} class="p-5 sm:p-7">
-    <div class="mb-5 flex flex-wrap gap-3">
-      <.button navigate={@browser_base} variant="outline">All drives</.button><.button
-        :if={@prefix != ""}
-        patch={browse_path(@browser_base, @drive_id, parent(@prefix))}
-        variant="outline"
-        id="storage-up"
-      >Up</.button><.button
-        phx-click="refresh"
-        phx-disable-with="Refreshing…"
-        variant="outline"
-        id="storage-refresh"
-      >Refresh</.button>
-    </div>
-    <div :if={@selected_drive} id="bucket-drive-summary" class="mb-4">
-      <h2 class="break-all font-semibold">{@selected_drive.name}</h2>
-      <p :if={@selected_drive.type == :s3} class="mt-2 break-all text-sm text-muted-foreground">
-        Bucket: {@selected_drive.bucket}
-      </p>
-    </div>
-    <p :if={@loading} id="storage-loading" role="status">Loading objects…</p>
-    <div :if={@page}>
-      <h2 class="break-all font-semibold">{@page.drive.name} · {@page.drive.application_name}</h2>
-      <p
-        :if={@page.drive.type == :s3 && @page.drive.server_managed?}
-        class="my-3 text-sm text-muted-foreground"
+    <div id="bucket-toolbar" class="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <nav
+        aria-label="Folder breadcrumbs"
+        class="flex min-w-0 flex-wrap items-center gap-1 text-sm"
       >
-        Server-provided storage is restricted to your account’s namespace. Connections created with your own credentials can browse the full bucket.
-      </p>
-      <p :if={@page.drive.type == :s3} class="my-2 break-all text-sm text-muted-foreground">
-        Bucket: {@page.drive.bucket}
-      </p>
-
-      <p class="my-3 break-all text-sm text-muted-foreground">/{@page.prefix}</p>
+        <.link
+          patch={
+            browse_path(@browser_base, @drive_id, "", nil, %{
+              view: @object_view,
+              search: @object_search,
+              sort: @object_sort
+            })
+          }
+          class="rounded px-2 py-1 hover:bg-muted"
+          aria-label="Bucket root"
+        >
+          <.icon name="hero-home" />
+        </.link>
+        <span
+          :for={{name, path} <- breadcrumbs(@prefix)}
+          class="inline-flex min-w-0 items-center gap-1"
+        >
+          <.icon name="hero-chevron-right" class="size-3 shrink-0" />
+          <.link
+            patch={
+              browse_path(@browser_base, @drive_id, path, nil, %{
+                view: @object_view,
+                search: @object_search,
+                sort: @object_sort
+              })
+            }
+            class="max-w-40 truncate rounded px-2 py-1 hover:bg-muted"
+            title={name}
+          >{name}</.link>
+        </span>
+      </nav>
+      <div class="ml-auto flex items-center gap-1">
+        <.button
+          :for={view <- ["list", "grid"]}
+          id={"storage-view-" <> view}
+          type="button"
+          phx-click="object_view"
+          phx-value-view={view}
+          variant={if @object_view == view, do: "secondary", else: "ghost"}
+          class="size-8 p-0"
+          aria-label={String.capitalize(view) <> " view"}
+          title={String.capitalize(view) <> " view"}
+          aria-pressed={to_string(@object_view == view)}
+        >
+          <.icon name={if view == "list", do: "hero-list-bullet", else: "hero-squares-2x2"} />
+        </.button>
+        <span class="mx-1 h-5 border-l border-border" aria-hidden="true"></span>
+        <.button
+          phx-click="refresh"
+          type="button"
+          variant="ghost"
+          id="storage-refresh"
+          disabled={@loading}
+          aria-label="Refresh folder"
+          title="Refresh folder"
+          class="size-8 p-0"
+        >
+          <.icon
+            name="hero-arrow-path"
+            class={if @loading, do: "size-4 motion-safe:animate-spin", else: "size-4"}
+          />
+        </.button>
+        <div :if={@selected_drive} id="bucket-drive-summary" class="group relative">
+          <.button
+            type="button"
+            variant="ghost"
+            class="size-8 p-0"
+            id="bucket-info"
+            aria-label="Bucket information"
+            aria-describedby="bucket-info-panel"
+            title="Bucket information"
+          >
+            <.icon name="hero-exclamation-circle" />
+          </.button>
+          <div
+            id="bucket-info-panel"
+            role="tooltip"
+            class="absolute right-0 top-full z-20 hidden w-64 max-w-[calc(100vw-3rem)] rounded-lg border border-border bg-popover p-4 text-sm text-popover-foreground shadow-lg group-hover:block group-focus-within:block"
+          >
+            <dl class="space-y-2 break-all">
+              <div>
+                <dt class="text-xs text-muted-foreground">Connection</dt><dd>
+                  {@selected_drive.name}
+                </dd>
+              </div>
+              <div :if={@selected_drive.type == :s3}>
+                <dt class="text-xs text-muted-foreground">Bucket</dt><dd>
+                  {@selected_drive.bucket}
+                </dd>
+              </div>
+              <div :if={@selected_drive.type == :s3}>
+                <dt class="text-xs text-muted-foreground">Endpoint</dt><dd>
+                  {@selected_drive.endpoint}
+                </dd>
+              </div>
+              <div :if={@selected_drive.type == :s3}>
+                <dt class="text-xs text-muted-foreground">Region</dt><dd>
+                  {@selected_drive.region}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-xs text-muted-foreground">Access</dt><dd>
+                  {cond do
+                    @selected_drive.type == :local -> "Application local files · Read only"
+                    @selected_drive.server_managed? -> "Account namespace · Read only"
+                    true -> "Entire bucket · Read only"
+                  end}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p
+      :if={@loading}
+      id="storage-loading"
+      role="status"
+      class="mb-4 text-sm text-muted-foreground"
+    >
+      Loading objects…
+    </p>
+    <div :if={@page} aria-busy={to_string(@loading)}>
       <p :if={@page.entries == []} id="storage-objects-empty">
         {if @page.drive.type == :s3 && @page.prefix == "",
           do: "This bucket is empty.",
@@ -99,31 +187,26 @@
       <.form
         for={to_form(%{}, as: :objects)}
         id="bucket-filters"
+        phx-change="filter_objects"
         phx-submit="filter_objects"
-        class="mb-4 grid gap-3 sm:grid-cols-4 sm:items-end"
+        class="mb-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]"
       >
         <.input
           name="search"
           type="search"
-          label="Filter names on this page"
+          label="Filter this page"
           value={@object_search}
+          placeholder="Filter this folder…"
           maxlength="200"
-        />
-        <.input
-          name="view"
-          type="select"
-          label="View"
-          value={@object_view}
-          options={[{"List", "list"}, {"Grid", "grid"}]}
+          phx-debounce="250"
         />
         <.input
           name="sort"
           type="select"
-          label="Sort this page"
+          label="Sort by"
           value={@object_sort}
-          options={[{"Name", "name"}, {"Largest", "size"}]}
+          options={[{"Name", "name"}, {"Largest first", "size"}]}
         />
-        <.button>Apply</.button>
       </.form>
       <p
         :if={@page.entries != [] && visible_entries(@page, @object_search, @object_sort) == []}
@@ -142,14 +225,45 @@
       >
         <div
           :for={entry <- visible_entries(@page, @object_search, @object_sort)}
-          class="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"
+          class={
+            if @object_view == "grid",
+              do:
+                "flex min-w-0 flex-col gap-3 rounded-lg border border-border p-4 hover:bg-muted/30",
+              else: "flex min-w-0 items-center justify-between gap-3 p-3 hover:bg-muted/30"
+          }
         >
           <.link
             :if={entry.type == :folder}
-            patch={browse_path(@browser_base, @drive_id, @prefix <> entry.name)}
-            class="flex min-w-0 items-center gap-2 break-all text-primary underline"
-          ><.icon name="hero-folder" />{entry.name}</.link>
-          <div :if={entry.type == :file} class="min-w-0 flex-1">
+            patch={
+              browse_path(@browser_base, @drive_id, @prefix <> entry.name, nil, %{
+                view: @object_view,
+                search: @object_search,
+                sort: @object_sort
+              })
+            }
+            class={
+              if @object_view == "grid",
+                do:
+                  "flex w-full min-w-0 flex-col items-center gap-3 break-all text-center font-medium",
+                else: "flex min-w-0 items-center gap-2 break-all font-medium"
+            }
+          ><.icon
+            name="hero-folder"
+            class={
+              if @object_view == "grid", do: "size-16 text-primary", else: "size-5 text-primary"
+            }
+          />{entry.name}</.link>
+          <div
+            :if={entry.type == :file}
+            class={
+              if @object_view == "grid", do: "w-full min-w-0 text-center", else: "min-w-0 flex-1"
+            }
+          >
+            <.icon
+              :if={@object_view == "grid" && !image_entry?(entry)}
+              name="hero-document"
+              class="mx-auto mb-3 size-16 text-muted-foreground"
+            />
             <img
               :if={
                 @page.drive.type == :s3 && @object_view == "grid" && image_entry?(entry) &&
@@ -161,13 +275,22 @@
               class="mb-3 h-40 w-full rounded object-contain"
             />
             <p class="break-all text-sm">{entry.name}</p>
-            <div :if={@page.drive.type == :s3} class="mt-2 flex flex-wrap gap-2">
+            <div
+              :if={@page.drive.type == :s3}
+              class={
+                if @object_view == "grid",
+                  do: "mt-2 flex flex-wrap justify-center gap-2",
+                  else: "mt-2 flex flex-wrap gap-2"
+              }
+            >
               <.button
                 :if={entry.size <= App.Storage.max_file_size()}
                 href={object_url(@current_user, @page, entry)}
                 variant="outline"
                 aria-label={"Download " <> entry.name}
-              >Download</.button>
+                class="size-8 p-0"
+                title={"Download " <> entry.name}
+              ><.icon name="hero-arrow-down-tray" /></.button>
               <span
                 :if={entry.size > App.Storage.max_file_size()}
                 class="text-xs text-muted-foreground"
@@ -177,8 +300,10 @@
                 href={object_url(@current_user, @page, entry, true)}
                 target="_blank"
                 rel="noopener"
-                class="rounded-md border border-border px-3 py-2 text-sm"
-              >Preview</.link>
+                class="inline-flex size-8 items-center justify-center rounded-md hover:bg-muted"
+                aria-label={"Preview " <> entry.name}
+                title={"Preview " <> entry.name}
+              ><.icon name="hero-eye" /></.link>
             </div>
           </div>
           <span class="text-xs text-muted-foreground">{if entry.type == :file,
@@ -236,7 +361,7 @@
         required
       />
       <div class="grid gap-4 sm:grid-cols-2">
-        <.input field={@storage_form[:bucket]} label="Bucket" required />
+        <.input field={@storage_form[:bucket]} label="Bucket" placeholder="my-bucket" required />
         <.input
           field={@storage_form[:region]}
           label="Region"
@@ -244,10 +369,17 @@
           required
         />
       </div>
-      <.input name="storage[access_key_id]" label="Access key ID" autocomplete="off" required />
+      <.input
+        name="storage[access_key_id]"
+        label="Access key ID"
+        placeholder="Enter access key ID"
+        autocomplete="off"
+        required
+      />
       <.input
         name="storage[secret_access_key]"
         label="Secret access key"
+        placeholder="Enter secret access key"
         type="password"
         autocomplete="off"
         required
@@ -257,7 +389,7 @@
       </p>
       <div class="flex justify-end gap-2">
         <.button type="button" variant="outline" phx-click="close_storage">Cancel</.button>
-        <.button id="storage-save-connection" phx-disable-with="Saving…">Save connection</.button>
+        <.button type="submit" id="storage-save-connection" phx-disable-with="Saving…">Save connection</.button>
       </div>
     </.form>
   </.dialog>

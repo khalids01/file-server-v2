@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Always use this project's environment, even when launched from another directory.
+project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd -- "$project_root"
+
+if [[ ! -f .env ]]; then
+  printf '%s\n' 'Missing v2/.env. Create your trusted shell-compatible development configuration first.' >&2
+  exit 1
+fi
+
+# .env is a trusted local shell file. Never load it in automated test commands.
+set -a
+source ./.env
+set +a
+
+export MIX_ENV=dev
+exec mix phx.server "$@"

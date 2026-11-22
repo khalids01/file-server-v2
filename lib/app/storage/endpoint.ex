@@ -9,12 +9,21 @@ defmodule App.Storage.Endpoint do
     "wasabisys.com"
   ]
   def validate(url) when is_binary(url) do
-    uri = URI.parse(String.trim(url))
+    endpoint = String.trim(url)
+
+    # Provider dashboards sometimes display only the hostname. Use HTTPS by default.
+    uri =
+      URI.parse(if String.contains?(endpoint, "://"), do: endpoint, else: "https://" <> endpoint)
+
     allowed = Application.get_env(:app, :s3_allowed_hosts, [])
 
     trusted_provider =
       is_binary(uri.host) &&
-        Enum.any?(@provider_suffixes, &String.ends_with?(uri.host, "." <> &1))
+        (Enum.any?(@provider_suffixes, &String.ends_with?(uri.host, "." <> &1)) or
+           String.match?(
+             uri.host,
+             ~r/\A(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+idrivee2-[0-9]+\.com\z/
+           ))
 
     explicit = uri.host in allowed
 

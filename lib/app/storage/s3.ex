@@ -1,7 +1,7 @@
 defmodule App.Storage.S3 do
   @moduledoc "Path-style S3 requests signed with SigV4, streamed through Req without redirects."
   @max_list_bytes 1024 * 1024
-  @list_timeout_ms 10_000
+  @list_timeout_ms 30_000
   @max_list_entries 100
   @max_prefix_bytes 1024
   @max_cursor_bytes 1024
@@ -11,7 +11,7 @@ defmodule App.Storage.S3 do
 
   Only the fixed server-derived namespace passed in by the caller is ever requested;
   keys and common prefixes outside it are discarded. Returns relative names and sizes
-  only. No redirects, retries, or raw provider errors are surfaced.
+  only. No redirects or raw provider errors are surfaced. Transient list failures retry once.
   """
   def list(connection, prefix, cursor \\ nil) do
     with {:ok, endpoint} <- App.Storage.Endpoint.validate(connection.endpoint),
@@ -26,7 +26,12 @@ defmodule App.Storage.S3 do
          {:ok, result} <- parse_list(body, prefix) do
       {:ok, result}
     else
-      _ -> {:error, :unavailable}
+      {:error, reason}
+      when reason in [:timeout, :connection, :provider, :forbidden, :not_found] ->
+        {:error, reason}
+
+      _ ->
+        {:error, :unavailable}
     end
   rescue
     _ -> {:error, :unavailable}
@@ -176,10 +181,13 @@ defmodule App.Storage.S3 do
       params: params,
       headers: [{"accept", "application/xml"}],
       redirect: false,
-      retry: false,
+      retry: :safe_transient,
+      max_retries: 1,
+      retry_delay: 250,
+      retry_log_level: false,
       decode_body: false,
       receive_timeout: @list_timeout_ms,
-      connect_options: [timeout: @list_timeout_ms],
+      connect_options: [timeout: 10_000],
       into: into,
       aws_sigv4: [
         access_key_id: credentials["access_key_id"],
@@ -194,6 +202,12 @@ defmodule App.Storage.S3 do
     case Req.request(options) do
       {:ok, %{private: %{oversize: true}}} -> {:error, :unavailable}
       {:ok, %{status: 200, private: private}} -> {:ok, Map.get(private, :list_acc, "")}
+      {:ok, %{status: status}} when status in [401, 403] -> {:error, :forbidden}
+      {:ok, %{status: 404}} -> {:error, :not_found}
+      {:ok, %{status: status}} when status in [408, 504] -> {:error, :timeout}
+      {:ok, %{status: status}} when status == 429 or status >= 500 -> {:error, :provider}
+      {:error, %Req.TransportError{reason: :timeout}} -> {:error, :timeout}
+      {:error, %Req.TransportError{}} -> {:error, :connection}
       _ -> {:error, :unavailable}
     end
   end

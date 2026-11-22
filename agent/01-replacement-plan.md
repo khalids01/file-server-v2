@@ -42,4 +42,10 @@ An explicit import tool may later copy chosen existing files/metadata with valid
 
 ## Execution rules
 
+Current polish: Files upload modal, compact view/tag filters, and v1-inspired
+Storage toolbar/breadcrumbs are implemented. Storage view/filter changes reuse
+loaded pages; transient list failures retry once with categorized safe errors.
+Remaining acceptance: desktop/mobile light/dark visual QA and dedicated authorized
+real-provider checks. Browser access remains unavailable; fixtures verify behavior.
+
 Use isolated PostgreSQL on port 5434 and temporary local storage. Never source .env or use actual buckets/production during automated testing. Preserve actor/application authorization for HTTP, LiveView, services and jobs. Keep the user as the only Git author/committer; no AI/coauthor trailers. Commit and push reviewed, passing milestones using the authorization in this conversation.

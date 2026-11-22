@@ -14,6 +14,7 @@ defmodule AppWeb.StorageBrowserLive do
            do: "/dashboard/files/buckets",
            else: "/dashboard/storage"
          ),
+       location: nil,
        object_view: "list",
        object_search: "",
        object_sort: "name",
@@ -33,27 +34,40 @@ defmodule AppWeb.StorageBrowserLive do
   end
 
   def handle_params(params, _, socket) do
-    case Browser.drives(socket.assigns.current_user) do
-      {:ok, drives} ->
-        socket =
-          assign(socket,
-            object_view: if(params["view"] == "grid", do: "grid", else: "list"),
-            object_search: search_param(params["search"]),
-            object_sort: if(params["sort"] == "size", do: "size", else: "name"),
-            refresh_pending: nil,
-            drives: drives,
-            drive_id: params["id"],
-            selected_drive: Enum.find(drives, &(&1.id == params["id"])),
-            prefix: if(is_binary(params["prefix"]), do: params["prefix"], else: ""),
-            cursor: params["cursor"],
-            page: nil,
-            error: nil
-          )
+    prefix = if is_binary(params["prefix"]), do: params["prefix"], else: ""
+    location = {params["id"], prefix, params["cursor"]}
 
-        {:noreply, load_page(socket)}
+    socket =
+      assign(socket,
+        object_view: if(params["view"] == "grid", do: "grid", else: "list"),
+        object_search: search_param(params["search"]),
+        object_sort: if(params["sort"] == "size", do: "size", else: "name")
+      )
 
-      _ ->
-        {:noreply, assign(socket, error: "Storage is unavailable.")}
+    # Presentation changes use the already loaded page; only navigation fetches S3.
+    if socket.assigns.location == location do
+      {:noreply, socket}
+    else
+      case Browser.drives(socket.assigns.current_user) do
+        {:ok, drives} ->
+          socket =
+            assign(socket,
+              location: location,
+              refresh_pending: nil,
+              drives: drives,
+              drive_id: params["id"],
+              selected_drive: Enum.find(drives, &(&1.id == params["id"])),
+              prefix: prefix,
+              cursor: params["cursor"],
+              page: nil,
+              error: nil
+            )
+
+          {:noreply, load_page(socket)}
+
+        _ ->
+          {:noreply, assign(socket, error: "Storage is unavailable.")}
+      end
     end
   end
 
@@ -66,7 +80,7 @@ defmodule AppWeb.StorageBrowserLive do
      )}
   end
 
-  def handle_event("close_storage", _, socket) do
+  def handle_event(event, _, socket) when event in ["close_storage", "close_dialog"] do
     {:noreply,
      assign(socket,
        show_storage: false,
@@ -112,19 +126,18 @@ defmodule AppWeb.StorageBrowserLive do
       else: {:noreply, put_flash(socket, :error, "Choose one of your drives or buckets.")}
   end
 
-  def handle_event("filter_objects", params, socket) do
-    query = [
-      prefix: socket.assigns.prefix,
-      view: if(params["view"] == "grid", do: "grid", else: "list"),
-      search: search_param(params["search"]),
-      sort: if(params["sort"] == "size", do: "size", else: "name")
-    ]
-
+  def handle_event("object_view", %{"view" => view}, socket) when view in ["list", "grid"] do
     {:noreply,
-     push_patch(socket,
-       to:
-         socket.assigns.browser_base <>
-           "/" <> socket.assigns.drive_id <> "?" <> URI.encode_query(query)
+     patch_browser(socket, view, socket.assigns.object_search, socket.assigns.object_sort)}
+  end
+
+  def handle_event("filter_objects", params, socket) do
+    {:noreply,
+     patch_browser(
+       socket,
+       socket.assigns.object_view,
+       search_param(params["search"]),
+       if(params["sort"] == "size", do: "size", else: "name")
      )}
   end
 
@@ -150,7 +163,14 @@ defmodule AppWeb.StorageBrowserLive do
       user ->
         case Browser.drives(user) do
           {:ok, drives} ->
-            {:noreply, socket |> assign(current_user: user, drives: drives) |> load_page()}
+            {:noreply,
+             socket
+             |> assign(
+               current_user: user,
+               drives: drives,
+               selected_drive: Enum.find(drives, &(&1.id == socket.assigns.drive_id))
+             )
+             |> load_page()}
 
           _ ->
             {:noreply, assign(socket, error: "Storage is unavailable.")}
@@ -171,14 +191,8 @@ defmodule AppWeb.StorageBrowserLive do
           {:ok, page} ->
             {:noreply, assign(socket, page: page, loading: false, error: nil)}
 
-          _ ->
-            {:noreply,
-             assign(socket,
-               page: nil,
-               loading: false,
-               error:
-                 "Unable to list this drive. For S3, check the endpoint, bucket, region and ListBucket permission."
-             )}
+          {:error, reason} ->
+            {:noreply, assign(socket, loading: false, error: browse_error(reason))}
         end
 
       true ->
@@ -188,6 +202,43 @@ defmodule AppWeb.StorageBrowserLive do
 
   def handle_async(:browse, {:exit, _}, socket),
     do: {:noreply, assign(socket, loading: false, error: "Unable to browse this drive.")}
+
+  defp patch_browser(socket, view, search, sort) do
+    push_patch(socket,
+      to:
+        browse_path(
+          socket.assigns.browser_base,
+          socket.assigns.drive_id,
+          socket.assigns.prefix,
+          socket.assigns.cursor,
+          %{view: view, search: search, sort: sort}
+        )
+    )
+  end
+
+  defp browse_error(:timeout), do: "The storage provider timed out after a retry. Try refreshing."
+  defp browse_error(:connection), do: "Unable to connect to the storage provider. Try refreshing."
+
+  defp browse_error(:provider),
+    do: "The storage provider is temporarily unavailable. Try refreshing."
+
+  defp browse_error(:forbidden),
+    do: "Storage access was denied. Check the keys, region and ListBucket permission."
+
+  defp browse_error(:not_found), do: "Bucket not found. Check the bucket name and endpoint."
+
+  defp browse_error(_),
+    do: "Unable to list this drive. Check the storage configuration and try refreshing."
+
+  defp breadcrumbs(prefix) do
+    prefix
+    |> String.split("/", trim: true)
+    |> Enum.map_reduce("", fn part, parent ->
+      path = parent <> part <> "/"
+      {{part, path}, path}
+    end)
+    |> elem(0)
+  end
 
   defp load_page(%{assigns: %{drive_id: nil}} = socket),
     do: assign(socket, page: nil, loading: false)
@@ -241,9 +292,4 @@ defmodule AppWeb.StorageBrowserLive do
 
   defp image_entry?(entry),
     do: String.downcase(Path.extname(entry.name)) in [".png", ".jpg", ".jpeg", ".gif", ".webp"]
-
-  defp parent(prefix) do
-    parts = prefix |> String.split("/", trim: true) |> Enum.drop(-1)
-    if parts == [], do: "", else: Enum.join(parts, "/") <> "/"
-  end
 end

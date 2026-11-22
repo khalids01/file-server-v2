@@ -33,7 +33,10 @@ reauthorizes the file and uses its stored application ID. Private downloads and
 previews keep the same authentication rules. Files also supports uploads to an
 owned application, progress/cancellation, current-page multi-select, bulk tag
 add/remove/replace and confirmed bulk deletion across applications. Uploads use
-the selected application’s current destination. Each bulk item is reauthorized;
+the selected application’s current destination. The upload icon opens a modal with
+application selection, progress, cancellation and results; closing clears queued
+files. List/grid controls are icon buttons. Tag filtering uses a single-line,
+comma-separated input. Each bulk item is reauthorized;
 partial failures remain selected for retry. Owner-scoped PubSub invalidations refresh open details
 and listings without recurring polling.
 
@@ -45,12 +48,24 @@ it does not import or mutate untracked objects; private downloads and image prev
 Saving immediately opens the newly connected bucket, even when another drive was open. Storage settings links let you select the
 same connection for new uploads in any of your applications and run its connection test.
 
-From **Files → Browse buckets** (`/dashboard/files/buckets`) you can choose any
+From **Storage** you can choose any
 owned connection, browse the entire bucket (including objects created outside
 v2), navigate folders and all pagination pages, use grid/list views, sort or
 filter names on the current page, download objects and preview PNG/JPEG/GIF/WebP.
-The main Files view continues to search all tracked metadata; bucket page filters
+The direct `/dashboard/files/buckets` route remains available, but Files no longer
+has a Browse buckets button. The main Files view searches all tracked metadata; bucket page filters
 are explicitly page-local and do not claim to search an entire provider bucket.
+
+The physical browser uses folder breadcrumbs and icon controls for list/grid and
+refresh. Bucket details (connection, bucket, endpoint, region and access scope) are
+available by hovering or focusing the information icon. Credentials are excluded.
+View changes and page-local search/sort reuse the loaded results without a provider
+request; navigation retains view/filter settings. Refresh keeps the previous
+results visible while loading. S3 listing has a 10-second connection timeout and
+30-second response timeout, with one 250ms-delayed retry for transient failures.
+Access-denied and missing-bucket responses are not retried. Errors distinguish
+timeout, connectivity, provider failure, denied access and missing buckets without
+exposing raw provider responses.
 
 Local browsing stays under the configured private root/user/application path and
 rejects symlinks and traversal. Connected-bucket listing authorizes the connection

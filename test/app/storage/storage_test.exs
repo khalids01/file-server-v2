@@ -309,13 +309,33 @@ defmodule App.StorageTest do
           "https://s3.idrivee2.com.attacker.test",
           "https://key:secret@s3.idrivee2.com",
           "https://s3.idrivee2.com?token=secret",
-          "https://s3.idrivee2.com/bucket"
+          "https://s3.idrivee2.com/bucket",
+          "https://evil-idrivee2-28.com",
+          "https://s3.idrivee2-28.com.attacker.test",
+          "https://s3.idrivee2-attacker.com",
+          "http://s3.idrivee2-28.com",
+          "https://key:secret@s3.idrivee2-28.com",
+          "https://s3.idrivee2-28.com/bucket",
+          "https://s3.idrivee2-28.com?token=secret"
         ] do
       assert {:error, _} = Storage.Endpoint.validate(endpoint)
     end
 
     assert {:ok, "https://s3.ap-northeast-1.idrivee2.com"} =
              Storage.Endpoint.validate("https://s3.ap-northeast-1.idrivee2.com/")
+  end
+
+  test "IDrive numbered endpoints and pasted provider hostnames use HTTPS" do
+    for endpoint <- [
+          "https://y7s7.da.idrivee2-28.com",
+          "https://j3x7.or8.idrivee2-71.com/",
+          " y7s7.da.idrivee2-28.com/ ",
+          "s3.ap-northeast-1.idrivee2.com"
+        ] do
+      assert {:ok, normalized} = Storage.Endpoint.validate(endpoint)
+      assert URI.parse(normalized).scheme == "https"
+      assert URI.parse(normalized).path == nil
+    end
   end
 
   test "only an operator's configured custom hosts permit private MinIO endpoints" do

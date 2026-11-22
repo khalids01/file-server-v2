@@ -190,3 +190,82 @@ assets build, Ash schema check and diff whitespace check. Provider-error renderi
 keeps the connection name/bucket visible; creation navigates without a redundant
 catalog query. Disposable PostgreSQL stopped after checks. Runtime credentials,
 actual DB contents and real buckets were not accessed. No push performed.
+
+## Follow-up: disappearing S3 save errors — 2026-11-22
+
+The user reported Save closing the dialog without a connection appearing. Read-only
+runtime metadata inspection confirmed the reusable-storage migration is applied
+and the running database had zero saved connections; migration lag was not the cause.
+The runtime server subsequently stopped and browser tooling remains unavailable.
+
+Found a shared native-dialog defect: showModal adds the client-side `open` attribute,
+but subsequent LiveView patches could remove it, hiding validation errors. Preserve
+that attribute using LiveView's documented JS.ignore_attributes binding, without
+adding custom JavaScript. Storage also now handles the shared close_dialog event
+from X/Escape/backdrop instead of crashing, and Save explicitly uses type=submit.
+
+Added regression coverage for the attribute-preservation binding on an error patch
+and shared close events. This fixes error visibility; the user's specific rejected
+connection has not yet been diagnosed or verified saved. Await its visible error
+after a normal server restart. No real provider access or push.
+
+Verification: focused storage/browser tests passed (15), mix precommit passed
+(160 Elixir tests), and all 16 JavaScript tests passed. Browser interaction was
+not verified. Disposable PostgreSQL was stopped after checks.
+
+## Development environment launcher — 2026-11-22
+
+Added executable bin/dev: resolves the v2 root, loads its trusted shell-compatible
+.env, and execs mix phx.server in development mode. Missing .env fails clearly
+instead of silently using fallback database credentials. Plain Mix/test commands
+keep their existing environment behavior. Updated startup documentation.
+Verified shell syntax and isolated fake-environment/fake-Mix fixtures for launch
+from another directory, exported variables, arguments and missing .env. Did not
+read the real .env, start the real app, access its database, or push.
+
+## S3 hostname input rejection — 2026-11-22
+
+User supplied s3.ap-northeast-1.idrivee2.com. That provider hostname was already
+allowed, but the validator required an explicit HTTPS scheme. Bare hostnames now
+normalize to HTTPS before validation; explicit HTTP provider endpoints still fail.
+Also accept IDrive's documented numbered endpoint family, such as
+y7s7.da.idrivee2-28.com (https://www.bmv.idrive.com/s3-storage-e2/rclone).
+Lookalike domains, URL credentials, paths, queries and unapproved hosts remain
+rejected. Credentials continue through the existing encrypted database path.
+
+mix precommit passed (161 Elixir tests). Added endpoint acceptance/rejection cases
+and exercised saving through the dialog with a bare provider hostname against
+disposable PostgreSQL and stubbed S3 responses. Real provider/browser verification
+remains pending. No real bucket requests or push.
+
+## Files and Storage interface polish — 2026-11-22
+
+Implemented the approved cleanup using v1's storage-browser layout as a reference.
+Files now opens uploads in a modal from an icon button, with application selection,
+progress, cancellation and results. Closing clears queued files. View buttons are
+icons; tag filtering is a compact comma-separated text input. Removed Browse buckets
+and updated the empty state.
+
+Storage removes introductory paragraphs, Manage files, All drives and duplicated
+connection/bucket labels. A compact toolbar places list/grid, refresh/loading and
+information icons at the upper right; breadcrumbs navigate folders. Bucket details
+appear on hover/focus (including touch focus), excluding credentials. Added input
+placeholders. Grid uses distinct folder/file cards and icon actions. View/filter
+patches reuse the loaded page without S3 requests, and navigation retains settings.
+
+Listing uses a 10-second connection timeout and 30-second response timeout, with
+one bounded 250ms-delayed retry for transient failures. Authentication/permissions
+and not-found responses do not retry. Safe error categories distinguish timeout,
+connectivity, temporary provider failure, access denial and missing bucket. Refresh
+keeps the prior page visible. The user's intermittent live-provider failure was
+not reproduced; the changes cover simulated transient failures without claiming
+that timeout was the proven cause.
+
+Verified: mix precommit (167 Elixir tests), 16 JavaScript tests, asset build and
+diff whitespace checks passed. New cases cover modal upload/cancellation/reopen,
+comma-separated filters, view changes without provider requests, folder state,
+retry recovery/bounds, denial without retry, and timeout then refresh recovery.
+Tests used disposable PostgreSQL and stubbed S3 only. Browser access host remains
+unavailable; visual desktop/mobile/light/dark acceptance and real-provider checks
+remain pending. No new JavaScript, Command Code or push. Disposable DB stopped
+after verification; existing local development configuration preserved.

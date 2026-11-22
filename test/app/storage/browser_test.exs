@@ -52,7 +52,7 @@ defmodule App.Storage.BrowserTest do
   defp connection_attrs do
     %{
       "name" => "New IDrive storage",
-      "endpoint" => "https://s3.ap-northeast-1.idrivee2.com",
+      "endpoint" => "s3.ap-northeast-1.idrivee2.com",
       "region" => "ap-northeast-1",
       "bucket" => "new-fixture",
       "access_key_id" => "new-fixture-key",
@@ -82,6 +82,7 @@ defmodule App.Storage.BrowserTest do
     connections = Storage.connections(c.owner, c.app.id)
     connection = Enum.find(connections, &(&1.name == "New IDrive storage"))
     assert connection
+    assert connection.endpoint == "https://s3.ap-northeast-1.idrivee2.com"
     assert_redirect(view, "/dashboard/storage/#{connection.id}")
     {:ok, opened, _} = follow_redirect(result, c.login)
     render_async(opened)
@@ -100,11 +101,36 @@ defmodule App.Storage.BrowserTest do
     attrs = Map.put(connection_attrs(), "endpoint", "http://127.0.0.1")
     view |> form("#storage-connect-form", storage: attrs) |> render_submit()
     assert has_element?(view, "#storage-connect-error")
+    assert has_element?(view, "#storage-connect-dialog")
+
+    # Native showModal() sets `open` on the client. Error patches must not remove it.
+    mounted =
+      view
+      |> element("#storage-connect-dialog")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("dialog")
+      |> LazyHTML.attribute("phx-mounted")
+      |> hd()
+      |> Jason.decode!()
+
+    assert [["ignore_attrs", %{"attrs" => ["open"]}]] = mounted
     assert has_element?(view, "input[name='storage[name]'][value='New IDrive storage']")
     refute render(view) =~ "new-fixture-secret"
     assert length(Storage.connections(c.owner)) == 1
     view |> element("#storage-connect-dialog button[phx-click='close_storage']") |> render_click()
     refute has_element?(view, "#storage-connect-dialog")
+  end
+
+  test "Storage dialog close button and Escape event close without crashing", c do
+    {:ok, view, _} = live(c.login, "/dashboard/storage")
+    view |> element("#storage-connect-s3") |> render_click()
+    view |> element("#storage-connect-dialog button[phx-click='close_dialog']") |> render_click()
+    refute has_element?(view, "#storage-connect-dialog")
+    view |> element("#storage-connect-s3") |> render_click()
+    render_hook(view, "close_dialog", %{})
+    refute has_element?(view, "#storage-connect-dialog")
+    assert has_element?(view, "#storage-connect-s3")
   end
 
   test "S3 can be created before any application and is encrypted in the database" do
@@ -169,7 +195,7 @@ defmodule App.Storage.BrowserTest do
     end)
 
     {:ok, tracked, _} = live(c.login, "/dashboard/files")
-    assert has_element?(tracked, "#files-browse-buckets[href='/dashboard/files/buckets']")
+    refute has_element?(tracked, "#files-browse-buckets")
     {:ok, view, _} = live(c.login, "/dashboard/files/buckets/#{c.connection.id}")
     render_async(view)
     assert has_element?(view, "#app-sidebar a[aria-label='Files'][aria-current='page']")
@@ -182,13 +208,117 @@ defmodule App.Storage.BrowserTest do
     refute has_element?(view, "#storage-objects", "existing.txt")
     render_patch(view, "/dashboard/files/buckets/#{c.connection.id}")
     render_async(view)
-    render_hook(view, "filter_objects", %{search: "missing", view: "grid", sort: "name"})
+    view |> element("#storage-view-grid") |> render_click()
+    render_hook(view, "filter_objects", %{search: "missing", sort: "name"})
     render_async(view)
     assert has_element?(view, "#bucket-filter-empty")
     render_patch(view, "/dashboard/files/buckets/#{c.connection.id}?prefix=photos%2F")
     render_async(view)
     assert has_element?(view, "#storage-objects", "old.jpg")
-    assert has_element?(view, "#storage-up[href*='/dashboard/files/buckets/']")
+    assert has_element?(view, "nav[aria-label='Folder breadcrumbs'] a[title='photos']")
+  end
+
+  test "view and page filters do not refetch S3; folder navigation preserves grid", c do
+    test_pid = self()
+
+    Req.Test.stub(:browser_s3, fn conn ->
+      send(test_pid, :listed)
+
+      Plug.Conn.send_resp(
+        conn,
+        200,
+        "<ListBucketResult><CommonPrefixes><Prefix>photos/</Prefix></CommonPrefixes><Contents><Key>note.txt</Key><Size>4</Size></Contents></ListBucketResult>"
+      )
+    end)
+
+    {:ok, view, _} = live(c.login, "/dashboard/storage/#{c.connection.id}")
+    render_async(view)
+    assert_received :listed
+    view |> element("#storage-view-grid") |> render_click()
+    render_async(view)
+    assert has_element?(view, "#storage-objects[data-view='grid']")
+    refute_received :listed
+    view |> form("#bucket-filters", %{search: "photo", sort: "name"}) |> render_change()
+    render_async(view)
+    refute has_element?(view, "#storage-objects", "note.txt")
+    refute_received :listed
+    assert has_element?(view, "#storage-objects a[href*='view=grid']", "photos/")
+    assert has_element?(view, "#bucket-info-panel", c.connection.endpoint)
+    assert has_element?(view, "#bucket-info-panel", c.connection.region)
+    refute render(view) =~ "fixture-secret"
+    refute has_element?(view, "#bucket-tracked-files")
+    refute has_element?(view, "select[name='view']")
+    view |> element("#storage-objects a", "photos/") |> render_click()
+    render_async(view)
+    assert_received :listed
+    assert has_element?(view, "#storage-view-grid[aria-pressed='true']")
+    assert has_element?(view, "nav[aria-label='Folder breadcrumbs'] a[title='photos']")
+  end
+
+  test "transient S3 failures retry once and discard the failed response body", c do
+    attempts = start_supervised!({Agent, fn -> 0 end})
+
+    for failure <- [:timeout, :closed, :server] do
+      Agent.update(attempts, fn _ -> 0 end)
+
+      Req.Test.stub(:browser_s3, fn conn ->
+        count = Agent.get_and_update(attempts, fn count -> {count, count + 1} end)
+
+        if count == 0 do
+          if failure == :server,
+            do: Plug.Conn.send_resp(conn, 503, "private failed response"),
+            else: Req.Test.transport_error(conn, failure)
+        else
+          Plug.Conn.send_resp(
+            conn,
+            200,
+            "<ListBucketResult><Contents><Key>recovered.txt</Key><Size>4</Size></Contents></ListBucketResult>"
+          )
+        end
+      end)
+
+      assert {:ok, %{entries: [%{name: "recovered.txt"}]}} =
+               Browser.browse(c.owner, c.connection.id)
+
+      assert Agent.get(attempts, & &1) == 2
+    end
+  end
+
+  test "S3 retry is bounded and access denial is not retried", c do
+    attempts = start_supervised!({Agent, fn -> 0 end})
+
+    for {status, reason, count} <- [
+          {503, :provider, 2},
+          {403, :forbidden, 1},
+          {404, :not_found, 1}
+        ] do
+      Agent.update(attempts, fn _ -> 0 end)
+
+      Req.Test.stub(:browser_s3, fn conn ->
+        Agent.update(attempts, &(&1 + 1))
+        Plug.Conn.send_resp(conn, status, "private provider error")
+      end)
+
+      assert {:error, ^reason} = Browser.browse(c.owner, c.connection.id)
+      assert Agent.get(attempts, & &1) == count
+    end
+  end
+
+  test "timeouts show a retryable error without suggesting invalid credentials", c do
+    Req.Test.stub(:browser_s3, &Req.Test.transport_error(&1, :timeout))
+    {:ok, view, _} = live(c.login, "/dashboard/storage/#{c.connection.id}")
+    render_async(view, 2000)
+    assert has_element?(view, "#storage-browser-error", "timed out after a retry")
+    refute has_element?(view, "#storage-browser-error", "ListBucket")
+
+    Req.Test.stub(:browser_s3, fn conn ->
+      Plug.Conn.send_resp(conn, 200, "<ListBucketResult/>")
+    end)
+
+    view |> element("#storage-refresh") |> render_click()
+    render_async(view)
+    refute has_element?(view, "#storage-browser-error")
+    assert has_element?(view, "#storage-objects-empty", "empty")
   end
 
   test "raw bucket downloads reauthorize signed object tokens and force safe content types", c do
@@ -397,7 +527,7 @@ defmodule App.Storage.BrowserTest do
     end
 
     Req.Test.stub(:browser_s3, fn conn -> Plug.Conn.send_resp(conn, 403, "provider-secret") end)
-    assert {:error, :unavailable} = Browser.browse(c.owner, c.connection.id)
+    assert {:error, :forbidden} = Browser.browse(c.owner, c.connection.id)
     App.Repo.query!("UPDATE users SET banned=true WHERE id=$1", [Ecto.UUID.dump!(c.owner.id)])
     assert {:error, _} = Browser.browse(c.owner, c.connection.id)
   end

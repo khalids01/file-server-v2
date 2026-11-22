@@ -27,6 +27,8 @@ defmodule App.Storage.Browser do
             id: &1.id,
             name: &1.name,
             bucket: &1.bucket,
+            endpoint: &1.endpoint,
+            region: &1.region,
             server_managed?: Connection.server_managed?(&1),
             application_id: nil,
             application_name: "Reusable S3 connection",
@@ -69,6 +71,10 @@ defmodule App.Storage.Browser do
       case result do
         {:ok, page} ->
           {:ok, Map.merge(page, %{drive: drive, prefix: prefix, object_prefix: object_prefix})}
+
+        {:error, reason}
+        when reason in [:timeout, :connection, :provider, :forbidden, :not_found] ->
+          {:error, reason}
 
         _ ->
           {:error, :unavailable}

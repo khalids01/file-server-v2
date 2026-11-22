@@ -6,50 +6,21 @@
         Every private file across your applications. Download links require sign-in and file access.
       </p>
     </div>
-    <.button id="files-browse-buckets" navigate={~p"/dashboard/files/buckets"}><.icon name="hero-circle-stack" />Browse buckets</.button>
-    <span id="global-files-total" class="text-xs text-muted-foreground">
-      {if @file_total == 1, do: "1 file", else: "#{@file_total} files"}
-    </span>
+    <div class="ml-auto flex items-center gap-3">
+      <.button
+        id="global-upload-open"
+        type="button"
+        phx-click="open_upload"
+        aria-label="Upload files"
+        title="Upload files"
+        class="size-9 p-0"
+      ><.icon name="hero-arrow-up-tray" /></.button>
+      <span id="global-files-total" class="text-xs text-muted-foreground">
+        {if @file_total == 1, do: "1 file", else: "#{@file_total} files"}
+      </span>
+    </div>
   </div>
 
-  <.card class="mb-5 p-5 sm:p-7">
-    <h2 class="mb-3 font-semibold">Upload files</h2>
-    <p class="mb-4 text-sm text-muted-foreground">
-      Choose an application. Uploads use its current local or S3 destination.
-    </p>
-    <.form
-      for={to_form(%{})}
-      id="global-upload"
-      phx-change="validate_files"
-      phx-submit="upload_files"
-      class="space-y-4"
-    >
-      <.input
-        name="application_id"
-        type="select"
-        label="Application"
-        value={@upload_app}
-        options={[{"Choose application", ""} | Enum.map(@applications, &{&1.name, &1.id})]}
-        required
-      />
-      <.file_upload
-        upload={@uploads.documents}
-        max_mb={div(App.Storage.max_file_size(), 1024 * 1024)}
-      />
-      <.button
-        id="global-upload-submit"
-        phx-disable-with="Uploading…"
-        disabled={@uploads.documents.entries == []}
-      >Upload files</.button>
-    </.form>
-    <ul id="global-upload-results" class="mt-3 space-y-1 text-sm">
-      <li :for={result <- @upload_results}>
-        {result.name} · {if result.success?,
-          do: "Uploaded",
-          else: "Upload failed. Reselect the file to retry."}
-      </li>
-    </ul>
-  </.card>
   <.card class="p-5 sm:p-7">
     <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
       <div
@@ -64,7 +35,10 @@
           aria-pressed={to_string(@file_view == "list")}
           phx-click="file_view"
           phx-value-view="list"
-        ><.icon name="hero-list-bullet" />List</.button>
+          aria-label="List view"
+          title="List view"
+          class="size-8 p-0"
+        ><.icon name="hero-list-bullet" /></.button>
         <.button
           id="global-files-view-grid"
           type="button"
@@ -72,7 +46,10 @@
           aria-pressed={to_string(@file_view == "grid")}
           phx-click="file_view"
           phx-value-view="grid"
-        ><.icon name="hero-squares-2x2" />Grid</.button>
+          aria-label="Grid view"
+          title="Grid view"
+          class="size-8 p-0"
+        ><.icon name="hero-squares-2x2" /></.button>
       </div>
     </div>
 
@@ -113,12 +90,11 @@
       />
       <.input
         name="tags"
-        type="textarea"
+        type="text"
         label="Filter tags"
         id="global-file-tag-filters"
-        value={Enum.join(@file_tags, "\n")}
-        rows="2"
-        placeholder="One tag per line"
+        value={Enum.join(@file_tags, ", ")}
+        placeholder="e.g. invoices, paid"
       />
       <.select
         id="global-file-app-filter"
@@ -154,7 +130,7 @@
       id="global-files-empty"
       class="py-8 text-center text-sm text-muted-foreground"
     >
-      No application files yet. Upload above, or use Browse buckets to view files already stored in a connected bucket.
+      No files yet. Use the upload button to add files to an application.
     </p>
 
     <div
@@ -385,5 +361,43 @@
       <.button type="button" variant="outline" phx-click="close_dialog">Cancel</.button>
       <.button>Apply tags</.button>
     </.form>
+  </.dialog>
+  <.dialog :if={@show_upload} id="global-upload-dialog" title="Upload files">
+    <p class="mb-4 text-sm text-muted-foreground">
+      Choose an application. Uploads use its current local or S3 destination.
+    </p>
+    <.form
+      for={to_form(%{})}
+      id="global-upload"
+      phx-change="validate_files"
+      phx-submit="upload_files"
+      class="space-y-4"
+    >
+      <.input
+        name="application_id"
+        type="select"
+        label="Application"
+        value={@upload_app}
+        options={[{"Choose application", ""} | Enum.map(@applications, &{&1.name, &1.id})]}
+        required
+      />
+      <.file_upload
+        upload={@uploads.documents}
+        max_mb={div(App.Storage.max_file_size(), 1024 * 1024)}
+      />
+      <.button
+        id="global-upload-submit"
+        phx-disable-with="Uploading…"
+        disabled={@uploads.documents.entries == []}
+      >Upload files</.button>
+    </.form>
+    <ul id="global-upload-results" class="mt-3 space-y-1 text-sm">
+      <li :for={result <- @upload_results}>
+        {result.name} · {if result.success?,
+          do: "Uploaded",
+          else: "Upload failed. Reselect the file to retry."}
+      </li>
+    </ul>
+    <p class="mt-3 text-xs text-muted-foreground">Closing clears queued files.</p>
   </.dialog>
 </Layouts.app>
