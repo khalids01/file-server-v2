@@ -299,3 +299,29 @@ navigation reset. Browser access remains unavailable, so visual QA is pending.
 Disposable PostgreSQL was stopped after verification. Gallery work was committed
 at the user's request, excluding local config/dev.exs changes. No push or
 real-provider operations were performed.
+
+## Dependency security updates — 2026-12-04
+
+Verified the 17 reported advisories against OSV/CNA records and updated the lockfile
+to resolve 16: Ash 3.39.1, AshAuthentication 4.15.2, AshSql 0.9.1, Assent 0.3.2,
+DBConnection 2.10.3, idna 8.0.0, Phoenix 1.8.17, LiveView 1.2.15, Plug 1.20.4 and
+YamlElixir 2.13.0. Supporting dependencies were updated within project constraints.
+Direct version floors protect the Ash/authentication/Phoenix fixes. Swoosh 1.30.0
+supports idna 8; Assent requires a documented override of AshAuthentication 4's
+older constraint. A real Assent callback with simulated GitHub HTTP verifies state,
+normalized subject, primary verified email and registration compatibility.
+
+Cloak 1.1.4 has no patched release. CVE-2026-95105 affects AES-CTR; this app already
+configures AES-GCM only and normalizes authentication failures. Added tests enforce
+GCM-only ciphers, reject CTR ciphertext, and retain the existing tamper-detection
+test. No advisory ignore was added: online mix hex.audit reports exactly this one
+remaining advisory and exits 1. See docs/dependency-security.md for evidence and
+the compatibility override's maintenance requirement.
+
+Verified mix precommit (179 Elixir tests), 16 JavaScript tests, asset build,
+Ash codegen check and whitespace checks. New coverage also checks Swoosh/idna
+Unicode email rendering and rejects oversized punycode labels. Dependencies emit
+some existing/upstream Elixir 1.20 compiler warnings; application checks pass.
+No schema changes, real provider calls, credential inspection, live database use,
+Command Code or push. Disposable PostgreSQL stopped after verification. Restart
+the application after installing dependencies to load the patched code.

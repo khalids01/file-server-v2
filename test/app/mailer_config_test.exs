@@ -1,6 +1,16 @@
 defmodule App.MailerConfigTest do
   use ExUnit.Case, async: true
 
+  test "patched idna retains email domain rendering through Swoosh" do
+    assert Swoosh.Email.Render.render_recipient({"", "user@example.test"}) == "user@example.test"
+
+    assert Swoosh.Email.Render.render_recipient({"", "user@bücher.example"}) ==
+             "user@xn--bcher-kva.example"
+
+    assert {:bad_label, {:too_long, _}} =
+             catch_exit(:idna.decode(~c"xn--" ++ List.duplicate(?a, 64)))
+  end
+
   test "Gmail implicit TLS uses EMAIL credentials and EMAIL_FROM as the display name" do
     config =
       App.MailerConfig.build(%{

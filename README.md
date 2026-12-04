@@ -178,6 +178,10 @@ separately. Neither key is exposed to the browser.
 
 ## Verification
 
+Dependency security review and the remaining mitigated Cloak advisory are documented
+in [Dependency security](docs/dependency-security.md). Run `mix hex.audit` regularly;
+the AES-CTR finding remains visible because no patched Cloak release is available.
+
 ```bash
 docker compose up -d db
 mix precommit

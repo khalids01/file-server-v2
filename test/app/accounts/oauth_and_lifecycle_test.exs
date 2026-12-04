@@ -11,6 +11,49 @@ defmodule App.Accounts.OAuthAndLifecycleTest do
         %{user_info: info, oauth_tokens: %{"access_token" => "must-not-be-stored"}}
       )
 
+  test "patched Assent GitHub callback retains verified email and subject compatibility" do
+    Req.Test.stub(:patched_github, fn conn ->
+      case conn.request_path do
+        "/login/oauth/access_token" ->
+          Req.Test.json(conn, %{access_token: "fixture-oauth-token", token_type: "bearer"})
+
+        "/user" ->
+          Req.Test.json(conn, %{id: 123, name: "Fixture", email: "untrusted@example.test"})
+
+        "/user/emails" ->
+          Req.Test.json(conn, [%{primary: true, verified: true, email: "patched@example.test"}])
+      end
+    end)
+
+    config = [
+      client_id: "fixture-client",
+      client_secret: "fixture-secret",
+      redirect_uri: "https://example.test/auth/callback",
+      http_adapter: {Assent.HTTPAdapter.Req, [plug: {Req.Test, :patched_github}]}
+    ]
+
+    assert {:ok, %{session_params: session}} = Assent.Strategy.Github.authorize_url(config)
+    config = Keyword.put(config, :session_params, session)
+
+    assert {:error, _} =
+             Assent.Strategy.Github.callback(config, %{"code" => "fixture", "state" => "wrong"})
+
+    assert {:ok, %{user: info}} =
+             Assent.Strategy.Github.callback(config, %{
+               "code" => "fixture",
+               "state" => session.state
+             })
+
+    assert info["sub"] == "123"
+    assert info["email"] == "patched@example.test"
+    assert info["email_verified"] == true
+    assert {:ok, user} = github(info)
+    assert to_string(user.email) == "patched@example.test"
+    [identity] = Ash.read!(App.Accounts.UserIdentity, authorize?: false)
+    assert identity.uid == "123"
+    refute identity.access_token
+  end
+
   test "unverified and missing GitHub emails cannot register or take over existing users" do
     existing = user("existing-github@example.com")
 

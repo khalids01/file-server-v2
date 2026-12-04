@@ -9,7 +9,10 @@ defmodule AppWeb.HealthController do
         {:ok, %{rows: [[true]]}},
         App.Repo.query(
           "SELECT to_regclass('public.stored_files') IS NOT NULL AND to_regclass('public.account_storage') IS NOT NULL AND to_regclass('public.oban_jobs') IS NOT NULL",
-          [], timeout: 2_000, pool_timeout: 2_000)
+          [],
+          timeout: 2_000,
+          pool_timeout: 2_000
+        )
       ) and
         is_pid(Oban.whereis(Oban))
 
