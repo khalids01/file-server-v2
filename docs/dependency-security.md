@@ -1,4 +1,4 @@
-# Dependency security review — 2026-12-04
+# Dependency security review — updated 2026-12-05
 
 The Hex advisories reported on December 4 were checked against OSV/CNA records and
 the committed lockfile. Patched dependencies are now locked as follows:
@@ -16,7 +16,8 @@ the committed lockfile. Patched dependencies are now locked as follows:
 | plug | 1.20.3 | 1.20.4 |
 | yaml_elixir | 2.12.2 | 2.13.0 |
 
-These address 16 of the 17 reported advisories. Swoosh was also updated to 1.30.0
+These upgrades address 16 of the 17 reported advisories. The remaining Cloak
+dependency was removed on December 5 as described below. Swoosh was also updated to 1.30.0
 to support idna 8 without overriding its requirements. Other supporting dependencies
 were resolved within the application's existing major version ranges.
 
@@ -33,29 +34,36 @@ the verified email, subject and discarded OAuth credentials. Only GitHub is enab
 Apple and other OAuth providers are not configured. Remove the override when a
 compatible stable AshAuthentication release declares support for patched Assent.
 
-## Remaining Cloak advisory: mitigated, still reported
+## Cloak advisory: dependency removed
 
 Cloak 1.1.4 remains the newest published release at review time. Its
 [CVE-2026-95105 advisory](https://cna.erlef.org/cves/CVE-2026-95105.html) affects the
 unauthenticated AES-CTR ciphers and lists no fixed release. The documented
 mitigation is AES-GCM with all CTR decryptors removed.
 
-This application's runtime configuration already uses only
-`Cloak.Ciphers.AES.GCM`. It does not configure current or deprecated CTR ciphers.
-The existing vault wrapper also rejects GCM authentication failures. Tests enforce
-the GCM-only configuration, reject CTR ciphertext and detect modified GCM data.
-This is an application-level mitigation, not a patched Cloak package. No advisory
-ignore was added: `mix hex.audit` intentionally continues to report this one finding
-and exit nonzero until upstream provides a package fix or its advisory changes.
+On December 5, removed `cloak` and the unused `ash_cloak` dependency entirely.
+`App.Vault` now calls Erlang/OTP's `:crypto.crypto_one_time_aead` for AES-256-GCM
+directly. There is no CTR implementation or cipher fallback in the application.
+The vault is stateless and no longer starts a supervised Cloak process. No
+advisory ignores, dependency renaming or private forks were used. Both
+`mix deps.get` and the online `mix hex.audit` now pass without advisories.
 
-Keep the existing persistent vault key. This dependency update does not change
+The adapter retains the exact existing envelope: the fixed `AES.GCM.V1` header,
+16-byte random IV, 16-byte authentication tag, ciphertext and `AES256GCM`
+authenticated data. A fixture-only rehearsal checked both directions against
+Cloak 1.1.4 before removal. Permanent tests include ciphertext captured from that
+release, empty values, fresh IVs, modifications to every envelope byte, truncated
+data, wrong keys, malformed input and rejection of CTR ciphertext. Failed
+authentication always returns an error, never plaintext or an `:error` value as data.
+
+Keep the existing persistent vault key. `CLOAK_KEY` remains a supported environment
+alias with the same precedence over `STORAGE_ENCRYPTION_KEY`. This update does not change
 encryption format or require re-encrypting the application's GCM records. No live
 database records or credentials were inspected during verification.
 
 ## Rechecking
 
 Run `mix hex.audit` before deployment and after dependency updates. Review new
-findings rather than ignoring all findings or assuming today's mitigation applies
-to future advisories. Restart the running application after installing updated
+findings rather than ignoring them. Restart the running application after installing updated
 dependencies so it loads the patched code. Use the disposable database on port
 5434 for automated checks; never load the development `.env` for those checks.

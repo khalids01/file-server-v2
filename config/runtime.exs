@@ -1,5 +1,22 @@
 import Config
 
+# Only development reads this project's .env. All Mix tasks that load app.config
+# (including Phoenix and Ecto tasks) get it before any runtime settings are read.
+if config_env() == :dev do
+  env_file = Path.expand("../.env", __DIR__)
+
+  case Dotenvy.source([System.get_env(), env_file, System.get_env()],
+         require_files: true,
+         sys_cmd_fn: fn _, _, _ -> {"", 1} end
+       ) do
+    {:ok, environment} ->
+      System.put_env(environment)
+
+    {:error, _} ->
+      raise "Unable to load v2/.env. Check that it exists and uses valid dotenv syntax."
+  end
+end
+
 # config/runtime.exs is executed for all environments, including
 # during releases. It is executed after compilation and before the
 # system starts, so it is typically used to load production configuration
@@ -60,11 +77,17 @@ vault_key =
 
 if byte_size(vault_key) != 32, do: raise("CLOAK_KEY must decode to exactly 32 bytes")
 
-config :app, App.Vault,
-  ciphers: [default: {Cloak.Ciphers.AES.GCM, tag: "AES.GCM.V1", key: vault_key}]
+config :app, App.Vault, key: vault_key
 
 if config_env() == :dev do
-  # An exported URL takes precedence over the local Compose database defaults.
+  config :app, App.Repo,
+    username: System.get_env("DB_USER", "postgres"),
+    password: System.get_env("DB_PASSWORD", "postgres"),
+    hostname: System.get_env("DB_HOST", "localhost"),
+    port: String.to_integer(System.get_env("DB_PORT", "5432")),
+    database: System.get_env("DB_NAME", "file_server_v2")
+
+  # A database URL takes precedence over individual DB_* settings.
   if database_url = System.get_env("DATABASE_URL") do
     config :app, App.Repo, url: database_url
   end

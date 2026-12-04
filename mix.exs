@@ -22,7 +22,7 @@ defmodule App.MixProject do
   def application do
     [
       mod: {App.Application, []},
-      extra_applications: [:logger, :runtime_tools, :xmerl]
+      extra_applications: [:logger, :runtime_tools, :crypto, :xmerl]
     ]
   end
 
@@ -41,11 +41,10 @@ defmodule App.MixProject do
   # Type `mix help deps` for examples and options.
   defp deps do
     [
+      {:dotenvy, "~> 1.2.1", only: [:dev, :test]},
       {:picosat_elixir, "~> 0.2"},
       {:sourceror, "~> 1.8", only: [:dev, :test]},
       {:open_api_spex, "~> 3.0"},
-      {:ash_cloak, "~> 0.5"},
-      {:cloak, "~> 1.0"},
       {:live_debugger, "~> 1.0", only: [:dev]},
       {:ash_archival, "~> 2.0"},
       {:ash_admin, "~> 1.0"},

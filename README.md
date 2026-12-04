@@ -16,23 +16,28 @@ Use the Elixir/Erlang versions pinned in `.tool-versions`. From `v2`:
 
 ```bash
 cd /home/khalid/Desktop/projects/saas/file-server/v2
-./bin/dev
+mix phx.server
 ```
 
-`./bin/dev` loads this project's `.env` automatically on every launch, then starts
-Phoenix in development mode. It works from any directory using its absolute path.
-`.env` is ignored by Git; keep it a trusted shell-compatible file. Restart Phoenix
-after changing credentials. Plain `mix phx.server` still uses only exported shell
-variables. Tests never use this launcher or load `.env`.
+Development runtime configuration loads this project's `.env` automatically for
+`mix phx.server`, `mix setup`, Ecto commands and `mix app.operator`. No manual
+`source` command is needed. `./bin/dev` remains an equivalent launcher and works
+from any directory using its absolute path. Explicit shell variables take precedence.
+`.env` is ignored by Git; use standard dotenv assignments and quotes, not shell
+commands or command substitution. Missing/invalid files produce a clear startup
+error. Restart Phoenix after changing credentials. Tests and production never load
+the development file.
 
-For first-time dependency/database setup, load your trusted environment and run
-`mix setup` once. Normal restarts only need `./bin/dev`.
+For first-time dependency/database setup, run `mix setup` once. Normal restarts
+only need `mix phx.server` or `./bin/dev`.
 
 An exported `DATABASE_URL` overrides development host/port/database/credentials.
 For your existing PostgreSQL use a URL such as
 `postgresql://USER:PASSWORD@localhost:5432/file_server_v2` (never the v1 database).
 Otherwise start the provided fixture database with `docker compose up -d db`;
-defaults are localhost:5434, postgres/postgres, `app_dev`. Tests use a separate
+set `DB_PORT=5434` in the development file to use it, with its postgres/postgres
+credentials. Development defaults to `file_server_v2` (`DB_NAME` can override it).
+Tests use a separate
 `app_test` database on port 5434. Run `mix ecto.migrate` after pulling updates.
 
 ## Email through SMTP
@@ -178,9 +183,9 @@ separately. Neither key is exposed to the browser.
 
 ## Verification
 
-Dependency security review and the remaining mitigated Cloak advisory are documented
-in [Dependency security](docs/dependency-security.md). Run `mix hex.audit` regularly;
-the AES-CTR finding remains visible because no patched Cloak release is available.
+Dependency updates and removal of Cloak are documented in
+[Dependency security](docs/dependency-security.md). Credentials use OTP AES-256-GCM
+with the existing key and ciphertext format. Run `mix hex.audit` regularly.
 
 ```bash
 docker compose up -d db

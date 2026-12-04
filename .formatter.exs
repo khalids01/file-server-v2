@@ -1,7 +1,6 @@
 [
   import_deps: [
     :ash_archival,
-    :ash_cloak,
     :ash_admin,
     :ash_json_api,
     :ash_authentication_phoenix,

@@ -325,3 +325,53 @@ some existing/upstream Elixir 1.20 compiler warnings; application checks pass.
 No schema changes, real provider calls, credential inspection, live database use,
 Command Code or push. Disposable PostgreSQL stopped after verification. Restart
 the application after installing dependencies to load the patched code.
+
+## Remove remaining Cloak advisory — 2026-12-05
+
+No patched Cloak release was available. Removed both cloak and the unused ash_cloak
+dependency, its formatter import and the supervised vault process. App.Vault is
+now a stateless wrapper around OTP :crypto AES-256-GCM. It retains the existing
+AES.GCM.V1 envelope, 16-byte IV/tag and AES256GCM authenticated data. Environment
+key precedence (CLOAK_KEY over STORAGE_ENCRYPTION_KEY) and the development fallback
+remain unchanged. No ciphertext migration or key rotation is required.
+
+Before removing the dependency, performed a fixture-only bidirectional compatibility
+rehearsal against Cloak 1.1.4: both implementations decrypted the other's empty,
+secret and JSON ciphertext. Added permanent old-release fixtures and checks for
+fresh IVs, Unicode/empty round trips, modification of every envelope byte,
+truncation, malformed/CTR data, wrong keys and invalid key lengths. Cryptographic
+authentication failures return errors without exposing plaintext or key material.
+
+Verified mix precommit (182 tests), Ash codegen check and whitespace checks.
+Online mix hex.audit exits 0 with no retired or advisory packages; mix deps.get
+also completes without warnings. No advisory ignore or private fork was added.
+No .env, live DB, real credentials, provider objects or v1 data were accessed.
+Disposable PostgreSQL stopped afterward. No commit, push or Command Code use.
+Restart the application to load the dependency and runtime configuration changes;
+keep the existing vault key.
+
+## Automatic development environment loading — 2026-12-05
+
+The earlier bin/dev launcher sourced .env only for that launcher; plain mix setup,
+Ecto and Phoenix commands still fell back to database defaults. Development runtime
+config now parses v2/.env automatically before reading any runtime settings.
+Moved DB_USER/DB_PASSWORD/DB_HOST/DB_PORT/database configuration from compile-time
+dev.exs into runtime.exs; DATABASE_URL remains the overriding connection setting,
+and DB_NAME optionally overrides file_server_v2. Explicit shell values take
+precedence. Dotenvy 1.2.1 is development/test-only, with no extra dependencies.
+Tests and production skip loading .env. Shell command substitution is disabled;
+missing/malformed files fail clearly without logging source content or secrets.
+
+bin/dev uses the same runtime loader rather than sourcing shell code. Plain
+mix phx.server, mix setup, Ecto and app.operator tasks no longer need a separate
+source step. Updated startup docs. Regression tests evaluate the real runtime
+config in isolated VMs with temporary fixture files, covering quoted passwords,
+DB fields, URL loading, shell precedence, working-directory independence,
+test-mode exclusion and missing/invalid files. No Repo/application is started in
+those child VMs; the real .env is never read by the checks.
+
+Verified mix precommit (186 tests), shell syntax, whitespace checks and online
+Hex audit (clean). Disposable PostgreSQL on 5434 stopped afterward; the user's
+Podman PostgreSQL on 5432 and its credentials were not changed or accessed.
+No commit, push or Command Code use. Existing uncommitted vault-removal work
+was preserved.

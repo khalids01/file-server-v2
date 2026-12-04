@@ -82,9 +82,10 @@ these names preserves existing routes and configuration. HTML modules keep their
 
 ## Running and checking
 
-From `v2/`, run `./bin/dev` to load the project's trusted `.env` and start Phoenix.
-See the root README for database setup and required environment variables.
-Direct Mix commands do not load `.env`; automated tests must never load it.
+From `v2/`, run `mix phx.server` or `./bin/dev`. Development runtime configuration
+loads the project's `.env` before configuring the database, including for setup,
+Ecto and operator tasks. See the root README for database setup and required
+environment variables. Tests and production do not load the development file.
 
 Checks: `mix precommit`, `mix assets.build`, `mix ash.codegen --check`, and
 `node --test test/js/*_test.mjs`. Use your configured development/test database;

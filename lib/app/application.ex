@@ -11,7 +11,6 @@ defmodule App.Application do
       [
         AppWeb.Telemetry,
         App.Repo,
-        App.Vault,
         {DNSCluster, query: Application.get_env(:app, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: App.PubSub},
         {Oban, Application.fetch_env!(:app, Oban)},
