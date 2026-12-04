@@ -115,7 +115,7 @@ defmodule AppWeb.FileExperienceTest do
     refute has_element?(view, "#bulk-errors")
   end
 
-  test "upload cancellation progress and failure reselection feedback", c do
+  test "upload cancellation, failure retention and real retry", c do
     {:ok, view, _} = live(c.login, "/dashboard/applications/#{c.app.id}?tab=files")
 
     upload =
@@ -142,8 +142,64 @@ defmodule AppWeb.FileExperienceTest do
     view |> form("#upload-files") |> render_submit()
     assert has_element?(view, "#upload-results", "failed.txt")
     assert has_element?(view, "#upload-results", "quota reached")
+    assert length(:sys.get_state(view.pid).socket.assigns.uploads.documents.entries) == 1
+
+    App.Repo.query!("UPDATE account_storage SET quota_bytes=used_bytes+10000 WHERE user_id=$1", [
+      Ecto.UUID.dump!(c.owner.id)
+    ])
+
     view |> element("#upload-results button") |> render_click()
-    assert has_element?(view, "#flash-info", "Choose or drop the failed file again")
+    assert has_element?(view, "#upload-results", "Uploaded")
+    assert :sys.get_state(view.pid).socket.assigns.uploads.documents.entries == []
+    assert :sys.get_state(view.pid).socket.assigns.upload_results == []
+  end
+
+  test "selected images get a local preview before upload", c do
+    {:ok, view, _} = live(c.login, "/dashboard/applications/#{c.app.id}?tab=files")
+
+    upload =
+      file_input(view, "#upload-files", :documents, [
+        %{name: "chosen.png", content: "fixture", type: "image/png"}
+      ])
+
+    render_upload(upload, "chosen.png", 50)
+    assert has_element?(view, "img[data-phx-hook='Phoenix.LiveImgPreview']")
+    assert has_element?(view, "input[name='tags'][type='text']")
+    refute has_element?(view, "textarea[name='tags']")
+  end
+
+  test "mixed results retain only failed bytes and retry never duplicates successes", c do
+    :ok = Storage.Quota.ensure_account!(c.owner.id)
+
+    App.Repo.query!("UPDATE account_storage SET quota_bytes=used_bytes+3 WHERE user_id=$1", [
+      Ecto.UUID.dump!(c.owner.id)
+    ])
+
+    {:ok, view, _} = live(c.login, "/dashboard/applications/#{c.app.id}?tab=files")
+
+    upload =
+      file_input(view, "#upload-files", :documents, [
+        %{name: "small.txt", content: "yes", type: "text/plain"},
+        %{name: "large.txt", content: "retry this", type: "text/plain"}
+      ])
+
+    render_upload(upload, "small.txt")
+    render_upload(upload, "large.txt")
+    view |> form("#upload-files") |> render_submit()
+    assert has_element?(view, "#upload-results", "Uploaded")
+    assert has_element?(view, "#upload-results", "Failed")
+    assert [entry] = :sys.get_state(view.pid).socket.assigns.uploads.documents.entries
+    assert entry.client_name == "large.txt"
+
+    App.Repo.query!("UPDATE account_storage SET quota_bytes=used_bytes+100 WHERE user_id=$1", [
+      Ecto.UUID.dump!(c.owner.id)
+    ])
+
+    view |> element("#upload-results button") |> render_click()
+    assert has_element?(view, "#upload-results", "Uploaded 2 file(s)")
+    assert :sys.get_state(view.pid).socket.assigns.uploads.documents.entries == []
+    assert Enum.count(Storage.files(c.owner, c.app.id), &(&1.filename == "small.txt")) == 1
+    assert Enum.count(Storage.files(c.owner, c.app.id), &(&1.filename == "large.txt")) == 1
   end
 
   test "grid pagination clears selection and never selects more than the page", c do

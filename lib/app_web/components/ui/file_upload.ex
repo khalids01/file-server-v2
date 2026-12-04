@@ -3,6 +3,7 @@ defmodule AppWeb.UI.FileUpload do
   use Phoenix.Component
   import AppWeb.UI.Button
   import AppWeb.UI.Icon
+  import AppWeb.UI.Badge
   attr :upload, Phoenix.LiveView.UploadConfig, required: true
   attr :max_mb, :integer, required: true
 
@@ -27,6 +28,13 @@ defmodule AppWeb.UI.FileUpload do
         id={"upload-entry-#{entry.ref}"}
         class="rounded-lg border border-border p-3"
       >
+        <.live_img_preview
+          :if={
+            entry.client_type in ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"]
+          }
+          entry={entry}
+          class="mb-3 h-24 w-32 rounded-md bg-muted object-contain"
+        />
         <div class="flex items-center justify-between gap-3">
           <span class="truncate text-sm">{entry.client_name}</span><.button
             type="button"
@@ -60,6 +68,46 @@ defmodule AppWeb.UI.FileUpload do
     </div>
     """
   end
+
+  attr :id, :string, required: true
+  attr :results, :list, required: true
+  attr :notice, :string, default: nil
+
+  def upload_feedback(assigns) do
+    ~H"""
+    <div :if={@results != [] || @notice} id={@id} class="mt-4 space-y-2" aria-live="polite">
+      <p :if={@notice} role="status" class="text-sm">{@notice}</p>
+      <div
+        :for={row <- @results}
+        class="flex flex-wrap items-center gap-2 rounded-md border border-border p-3 text-sm"
+      >
+        <span class="min-w-0 flex-1 truncate">{row.name}</span>
+        <.badge class={if row.success?, do: "text-primary", else: "text-destructive"}>
+          {if row.success?, do: "Uploaded", else: "Failed"}
+        </.badge>
+        <span :if={!row.success?} class="text-xs text-muted-foreground">{failure_message(row.result)}</span>
+      </div>
+      <.button
+        :if={Enum.any?(@results, &(!&1.success?))}
+        type="button"
+        phx-click="upload_files"
+        variant="outline"
+      >
+        <.icon name="hero-arrow-path" />Retry failed uploads
+      </.button>
+    </div>
+    """
+  end
+
+  defp failure_message({:error, :quota_exceeded}), do: "Account storage quota reached"
+
+  defp failure_message({:error, :image_optimizer_busy}),
+    do: "Image optimizer busy. Retry in a moment."
+
+  defp failure_message({:error, :image_optimization_failed}),
+    do: "Image optimization failed. Retry the upload."
+
+  defp failure_message(_), do: "Ready to retry; no need to choose the file again."
 
   defp error_message(:too_large), do: "This file exceeds the upload size limit."
   defp error_message(:too_many_files), do: "Choose up to five files at a time."

@@ -317,27 +317,7 @@
             disabled={@uploads.documents.entries == [] || upload_errors(@uploads.documents) != []}
           >Upload files</.button>
         </.form>
-        <ul
-          :if={@upload_results != []}
-          id="upload-results"
-          class="mt-4 space-y-2"
-          aria-live="polite"
-        >
-          <li
-            :for={{result, index} <- Enum.with_index(@upload_results)}
-            id={"upload-result-#{index}"}
-            class="rounded-md border border-border p-3 text-sm"
-          >
-            <span class="font-medium">{result.name}</span>
-            · {upload_result(result.result)}
-            <.button
-              :if={!match?({:ok, _}, result.result)}
-              type="button"
-              variant="ghost"
-              phx-click="retry_upload"
-            >Retry: reselect file</.button>
-          </li>
-        </ul>
+        <.upload_feedback id="upload-results" results={@upload_results} notice={@upload_notice} />
       </.card>
       <.card :if={@storage_usage} class="p-5" id="account-storage-usage">
         <p class="text-sm font-medium">Account storage</p>
@@ -437,12 +417,11 @@
           />
           <.input
             name="tags"
-            type="textarea"
+            type="text"
             label="Filter tags"
             id="file-tag-filters"
-            value={Enum.join(@file_tags, "\n")}
-            rows="2"
-            placeholder="One tag per line"
+            value={Enum.join(@file_tags, ", ")}
+            placeholder="e.g. invoices, paid"
           />
           <.select
             id="file-sort"
@@ -478,7 +457,7 @@
           data-view={@file_view}
           class={
             if @file_view == "grid",
-              do: "grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3",
+              do: "grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-4",
               else: "divide-y divide-border"
           }
         >
@@ -802,19 +781,9 @@
     id="file-details-dialog"
     title={@file_details.filename}
     description="Private file details. Download links require sign-in and file access."
+    class="w-[calc(100vw-2rem)] max-w-4xl"
   >
-    <img
-      :if={display_variant(@file_details)}
-      src={~p"/files/#{@file_details.id}/variants/display_webp"}
-      alt={@file_details.filename}
-      class="mb-5 max-h-72 w-full rounded-lg bg-muted object-contain"
-    />
-    <div
-      :if={!display_variant(@file_details)}
-      class="mb-5 flex h-32 items-center justify-center rounded-lg bg-muted"
-    >
-      <.icon name="hero-document" class="size-12 text-muted-foreground" />
-    </div>
+    <.file_gallery file={@file_details} selected={@file_variant} />
     <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 text-sm">
       <dt class="text-muted-foreground">Size</dt><dd>{format_bytes(@file_details.size)}</dd>
       <dt class="text-muted-foreground">Type</dt><dd class="break-all">
@@ -839,7 +808,7 @@
       </dd>
     </dl>
     <div class="mt-6 flex gap-2">
-      <.button href={~p"/files/#{@file_details.id}/download"}><.icon name="hero-arrow-down-tray" />Download original</.button>
+      <.button href={~p"/files/#{@file_details.id}/download"}><.icon name="hero-arrow-down-tray" />Download primary</.button>
     </div>
   </.dialog>
   <.dialog

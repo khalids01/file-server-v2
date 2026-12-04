@@ -43,7 +43,7 @@ defmodule AppWeb.FileController do
     end
   end
 
-  def variant(conn, %{"id" => id, "name" => name}) do
+  def variant(conn, %{"id" => id, "name" => name} = params) do
     with actor when not is_nil(actor) <- App.Accounts.active_user(conn.assigns[:current_user]),
          {:ok, file} <- App.Storage.download_variant(actor, id, name) do
       try do
@@ -53,8 +53,35 @@ defmodule AppWeb.FileController do
         |> send_download({:file, file.path},
           filename: "preview",
           content_type: file.content_type,
-          disposition: :inline
+          disposition: if(params["download"] == "1", do: :attachment, else: :inline)
         )
+      after
+        if file.temporary?, do: File.rm(file.path)
+      end
+    else
+      _ -> send_resp(conn, 404, "Preview unavailable")
+    end
+  end
+
+  def preview(conn, %{"id" => id}) do
+    with actor when not is_nil(actor) <- App.Accounts.active_user(conn.assigns[:current_user]),
+         {:ok, file} <- App.Storage.download(actor, id) do
+      try do
+        type = if File.stat!(file.path).size <= 10 * 1024 * 1024, do: image_type(file.path)
+
+        if type do
+          conn
+          |> put_resp_header("cache-control", "private, no-store")
+          |> put_resp_header("x-content-type-options", "nosniff")
+          |> put_resp_header("content-security-policy", "default-src 'none'; sandbox")
+          |> send_download({:file, file.path},
+            filename: file.filename,
+            content_type: type,
+            disposition: :inline
+          )
+        else
+          send_resp(conn, 415, "Image preview unavailable")
+        end
       after
         if file.temporary?, do: File.rm(file.path)
       end

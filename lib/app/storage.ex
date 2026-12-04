@@ -474,22 +474,24 @@ defmodule App.Storage do
 
     with :ok <- validate_optional_tags(Keyword.get(opts, :tags)),
          {:ok, app} <- Ash.get(App.Applications.Application, app_id, actor: actor),
-         {:ok, %{type: :regular, size: size}} when size > 0 and size <= limit <- File.stat(path),
-         {:ok, file, conn} <-
-           reserve_and_create_pending(
-             actor,
-             app,
-             path,
-             filename(filename),
-             content_type || "application/octet-stream",
-             size,
-             validated_tags(Keyword.get(opts, :tags))
-           ) do
-      perform_upload_io(file, conn, path, size)
+         {:ok, %{type: :regular, size: size}} when size > 0 and size <= limit <- File.stat(path) do
+      store = fn source, stored_size ->
+        with {:ok, file, conn} <-
+               reserve_and_create_pending(
+                 actor,
+                 app,
+                 source,
+                 filename(filename),
+                 content_type || "application/octet-stream",
+                 stored_size,
+                 validated_tags(Keyword.get(opts, :tags))
+               ) do
+          perform_upload_io(file, conn, source, stored_size)
+        end
+      end
+
+      optimize_primary(path, filename, content_type, size, store)
     else
-      {:error, :quota_exceeded} -> {:error, :quota_exceeded}
-      {:error, {:invalid_tags, message}} -> {:error, {:invalid_tags, message}}
-      {:error, :too_large} -> {:error, :too_large}
       {:ok, %{size: size}} when size > limit -> {:error, :too_large}
       {:ok, %{size: 0}} -> {:error, :invalid}
       {:error, reason} -> {:error, reason}
@@ -497,6 +499,38 @@ defmodule App.Storage do
     end
   rescue
     _ -> {:error, :unavailable}
+  end
+
+  defp optimize_primary(path, filename, content_type, size, store) do
+    with {:ok, claimed_type} <- ImageProcessing.candidate?(content_type, filename),
+         {:ok, info} <- ImageProcessing.validate_magic(path, claimed_type) do
+      # One primary encoder at a time; release the slot before storage I/O.
+      dir = Path.join(System.tmp_dir!(), "serve-primary-" <> Ecto.UUID.generate())
+      File.mkdir_p!(dir)
+      File.chmod!(dir, 0o700)
+
+      try do
+        result =
+          :global.trans(
+            {__MODULE__.PrimaryImage, self()},
+            fn -> create_variant(path, dir, "primary", 2560, info.format, size) end,
+            [node()],
+            0
+          )
+
+        case result do
+          {:ok, primary} when primary.size < size -> store.(primary.path, primary.size)
+          {:ok, _} -> store.(path, size)
+          {:skip, "output_too_large"} -> store.(path, size)
+          :aborted -> {:error, :image_optimizer_busy}
+          _ -> {:error, :image_optimization_failed}
+        end
+      after
+        File.rm_rf!(dir)
+      end
+    else
+      _ -> store.(path, size)
+    end
   end
 
   defp reserve_and_create_pending(actor, app, _path, filename, content_type, size, tags) do
@@ -1247,11 +1281,18 @@ defmodule App.Storage do
 
   defp variant_specs(_), do: []
 
-  defp create_variant(source_path, dir, name, max_dim, format) do
+  defp create_variant(
+         source_path,
+         dir,
+         name,
+         max_dim,
+         format,
+         max_bytes \\ image_max_output_bytes()
+       ) do
     timeout = image_processing_timeout_ms()
 
     {out, status, timed_out} =
-      run_variant_port(source_path, dir, name, max_dim, format, image_max_output_bytes(), timeout)
+      run_variant_port(source_path, dir, name, max_dim, format, max_bytes, timeout)
 
     cond do
       timed_out ->

@@ -14,7 +14,7 @@ Deletion attempts physical removal immediately. Metadata/counters remain until a
 
 ## Image pipeline
 
-PNG, JPEG and static WebP uploads are validated using their bytes. The original is preserved. Oban generates three private variants:
+New PNG, JPEG and static WebP uploads are validated using their bytes and compressed **before primary storage**. The primary keeps its format, applies orientation, strips metadata and fits within 2560 px without upscaling. JPEG uses quality 80 with optimized progressive encoding and 4:2:0 subsampling; WebP uses quality 80; PNG uses palette quantization and compression level 9. This is lossy: keep a separate original if needed. If encoding would grow the file, uploaded bytes are retained. Existing uploads are not rewritten. The database and quota use actual stored bytes. Oban subsequently generates three private variants:
 
 | Name | Format | Maximum longest edge |
 | --- | --- | --- |
@@ -22,15 +22,15 @@ PNG, JPEG and static WebP uploads are validated using their bytes. The original 
 | `display_webp` | WebP | 1280 px |
 | `display_jpeg` | JPEG | 1280 px |
 
-The Image/Vix/libvips worker applies orientation, strips output metadata and never upscales. SVG, GIF, animated PNG/WebP and unsupported formats are skipped. Corrupt inputs fail safely. Valid earlier variants may remain available if a later variant fails; retry reuses ready variants. Original downloads remain available. The Files dashboard shows previews, processing status, retry controls and account storage usage; the file list refreshes every three seconds while that tab is open.
+The Image/Vix/libvips worker applies orientation, strips output metadata and never upscales. SVG, GIF, animated PNG/WebP and unsupported formats are skipped. Corrupt inputs fail safely. Valid earlier variants may remain available if a later variant fails; retry reuses ready variants. Primary downloads remain available. The Files dashboard shows previews, processing status, retry controls and account storage usage; owner-scoped PubSub notifications refresh changed data without recurring polling.
 
-Generated content is private: session route `GET /files/:id/variants/:name`, or server-key route `GET /api/v2/files/:id/variants/:name` requiring `files:read` and the file's application. API metadata includes `processingState`, `processingError` and ready `variants` with dimensions, type, byte size and URL. No arbitrary resize parameters or public transform URLs are accepted. Original content routes remain attachment downloads.
+Generated content is private: session route `GET /files/:id/variants/:name`, or server-key route `GET /api/v2/files/:id/variants/:name` requiring `files:read` and the file's application. API metadata includes `processingState`, `processingError` and ready `variants` with dimensions, type, byte size and URL. No arbitrary resize parameters or public transform URLs are accepted. Primary download routes remain attachments. The authenticated `GET /files/:id/preview` route serves only signature-verified raster images up to 10 MiB with private/no-store, nosniff and sandbox headers. Session variant URLs accept `?download=1` for attachment delivery.
 
 ## Native runtime and limits
 
 The host needs **Elixir/Erlang and Python 3** on PATH, including deployments using a release. The worker starts a separate Elixir VM with dependency code paths; Python's standard library supervises its process group, kills/reaps it on deadline or owner EOF, and bounds output to 64 KiB. No Python packages or Sharp/Node service are required. Vix's compatible native libvips artifact is fetched by the dependency; supported platforms may need a platform-specific native build.
 
-Defaults: encoded input cap 50 MiB, 40 million input pixels, 16,384 px maximum dimension, 5 MiB per output, 10 seconds **per variant**, two concurrent image jobs, one libvips thread per child and disabled operation cache. Configurable limits: `IMAGE_MAX_INPUT_PIXELS`, `IMAGE_MAX_OUTPUT_BYTES`, `IMAGE_PROCESSING_TIMEOUT_MS`. Encoded size/pixel preflight happens before native decoding. Output size is checked after encoding. Temp directories are private; cleanup runs on normal completion. An abruptly killed job can leave a `serve-vars-*`/`serve-src-*` temporary path; use an operator-managed temporary-directory retention policy for old abandoned scratch files.
+Defaults: encoded input cap 50 MiB, 40 million input pixels, 16,384 px maximum dimension, 5 MiB per variant output (primary output may not exceed its source size), 10 seconds **per encoding**, one concurrent primary encoder per application node with immediate busy/retry feedback, two concurrent image jobs, one libvips thread per child and disabled operation cache. Configurable limits: `IMAGE_MAX_INPUT_PIXELS`, `IMAGE_MAX_OUTPUT_BYTES`, `IMAGE_PROCESSING_TIMEOUT_MS`. Encoded size/pixel preflight happens before native decoding. Output size is checked after encoding. Temp directories are private; cleanup runs on normal completion. An abruptly killed job can leave a `serve-primary-*`/`serve-vars-*`/`serve-src-*` temporary path; use an operator-managed temporary-directory retention policy for old abandoned scratch files.
 
 These are application bounds, **not a hard native RSS limit**. Set a deployment/container/systemd memory and disk cap appropriate to image processing; retain persistent original storage across restarts. Test extreme images under those deployment limits before production use. Do not expose original local storage through Phoenix static routes.
 

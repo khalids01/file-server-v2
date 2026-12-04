@@ -3,7 +3,14 @@ defmodule App.Storage.VariantRunner do
     try do
       [source, dir, name, max_dim_s, format_s, max_bytes_s] = System.argv() |> Enum.take(-6)
       max_dim = String.to_integer(max_dim_s)
-      format = String.to_atom(format_s)
+
+      format =
+        case format_s do
+          "jpeg" -> :jpeg
+          "png" -> :png
+          "webp" -> :webp
+        end
+
       max_bytes = String.to_integer(max_bytes_s)
 
       _ = Application.ensure_all_started(:logger)
@@ -14,8 +21,13 @@ defmodule App.Storage.VariantRunner do
       Vix.Vips.cache_set_max_files(0)
       Vix.Vips.concurrency_set(1)
 
-      ext = if format == :webp, do: ".webp", else: ".jpg"
-      content_type = if format == :webp, do: "image/webp", else: "image/jpeg"
+      {ext, content_type} =
+        case format do
+          :webp -> {".webp", "image/webp"}
+          :png -> {".png", "image/png"}
+          :jpeg -> {".jpg", "image/jpeg"}
+        end
+
       path = Path.join(dir, name <> ext)
 
       img = open!(source)
@@ -37,9 +49,22 @@ defmodule App.Storage.VariantRunner do
         end
 
       opts =
-        if format == :webp,
-          do: [quality: 80, effort: 4, strip_metadata: true],
-          else: [quality: 82, progressive: true, strip_metadata: true]
+        case format do
+          :webp ->
+            [quality: 80, effort: 5, strip_metadata: true]
+
+          :jpeg ->
+            [
+              quality: 80,
+              progressive: true,
+              minimize_file_size: true,
+              chroma_subsampling: :on,
+              strip_metadata: true
+            ]
+
+          :png ->
+            [compression: 9, minimize_file_size: true, strip_metadata: true]
+        end
 
       case Image.write(img, path, opts) do
         :ok -> :ok

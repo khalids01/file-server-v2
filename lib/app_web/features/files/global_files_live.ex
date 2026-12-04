@@ -16,6 +16,7 @@ defmodule AppWeb.GlobalFilesLive do
        bulk_dialog: nil,
        show_upload: false,
        upload_app: "",
+       upload_notice: nil,
        upload_results: [],
        refresh_pending: nil,
        applications: [],
@@ -31,6 +32,7 @@ defmodule AppWeb.GlobalFilesLive do
        file_pages: 1,
        file_prev: nil,
        file_next: nil,
+       file_variant: "display_webp",
        file_details: nil,
        deleting_file: nil,
        editing_file: nil,
@@ -95,18 +97,20 @@ defmodule AppWeb.GlobalFilesLive do
   end
 
   def handle_event("open_upload", _, socket),
-    do: {:noreply, assign(socket, show_upload: true, upload_results: [])}
+    do: {:noreply, assign(socket, show_upload: true, upload_results: [], upload_notice: nil)}
 
   def handle_event("validate_files", params, socket),
     do:
       {:noreply,
        assign(socket,
-         upload_app: app_param(Map.get(params, "application_id", socket.assigns.upload_app))
+         upload_app: app_param(Map.get(params, "application_id", socket.assigns.upload_app)),
+         upload_notice: nil
        )}
 
   def handle_event("cancel_upload", %{"ref" => ref}, socket) do
     if Enum.any?(socket.assigns.uploads.documents.entries, &(&1.ref == ref)),
-      do: {:noreply, cancel_upload(socket, :documents, ref)},
+      do:
+        {:noreply, socket |> cancel_upload(:documents, ref) |> AppWeb.UploadHelpers.discard(ref)},
       else: {:noreply, socket}
   end
 
@@ -114,24 +118,21 @@ defmodule AppWeb.GlobalFilesLive do
     {_done, pending} = uploaded_entries(socket, :documents)
 
     with true <- pending == [],
-         {:ok, id} <- Ecto.UUID.cast(params["application_id"]),
+         {:ok, id} <- Ecto.UUID.cast(Map.get(params, "application_id", socket.assigns.upload_app)),
          {:ok, %Application{} = app} <-
            Ash.get(Application, id, actor: socket.assigns.current_user) do
-      results =
-        consume_uploaded_entries(socket, :documents, fn %{path: path}, entry ->
-          result =
-            Storage.upload(
-              socket.assigns.current_user,
-              app.id,
-              path,
-              entry.client_name,
-              entry.client_type
-            )
-
-          {:ok, %{name: entry.client_name, success?: match?({:ok, _}, result)}}
+      {socket, _results} =
+        AppWeb.UploadHelpers.store(socket, fn path, entry ->
+          Storage.upload(
+            socket.assigns.current_user,
+            app.id,
+            path,
+            entry.client_name,
+            entry.client_type
+          )
         end)
 
-      {:noreply, socket |> assign(upload_app: app.id, upload_results: results) |> load_files()}
+      {:noreply, socket |> assign(upload_app: app.id) |> load_files()}
     else
       _ ->
         {:noreply,
@@ -141,6 +142,14 @@ defmodule AppWeb.GlobalFilesLive do
            "Choose one of your applications and wait for uploads to finish."
          )}
     end
+  end
+
+  def handle_event("file_variant", %{"name" => name}, socket) do
+    file = socket.assigns.file_details
+
+    if file && Enum.any?(AppWeb.FileComponents.file_versions(file), &(&1.name == name)),
+      do: {:noreply, assign(socket, file_variant: name)},
+      else: {:noreply, socket}
   end
 
   def handle_event("toggle_file", %{"id" => id}, socket) do
@@ -237,7 +246,7 @@ defmodule AppWeb.GlobalFilesLive do
 
   def handle_event("file_details", %{"id" => id}, socket) do
     case authorized_file(socket.assigns.current_user, id) do
-      {:ok, file} -> {:noreply, assign(socket, file_details: file)}
+      {:ok, file} -> {:noreply, assign(socket, file_details: file, file_variant: "display_webp")}
       _ -> {:noreply, put_flash(socket, :error, "File unavailable")}
     end
   end
@@ -496,11 +505,8 @@ defmodule AppWeb.GlobalFilesLive do
   defp authorized_file(_, _), do: {:error, :not_found}
 
   defp format_bytes(size) when size < 1024, do: "#{size} B"
-  defp format_bytes(size) when size < 1024 * 1024, do: "#{Float.round(size / 1024, 1)} KB"
-  defp format_bytes(size), do: "#{Float.round(size / (1024 * 1024), 1)} MB"
-
-  defp display_variant(file),
-    do: Enum.find(file.variants, &(&1.name == "display_webp" and &1.status == "ready"))
+  defp format_bytes(size) when size < 1024 * 1024, do: "#{Float.round(size / 1024, 1)} KiB"
+  defp format_bytes(size), do: "#{Float.round(size / (1024 * 1024), 1)} MiB"
 
   defp file_param(value, max) when is_binary(value),
     do: String.trim(value) |> String.slice(0, max)

@@ -134,6 +134,7 @@ defmodule AppWeb.Router do
 
     get "/", PageController, :home
 
+    get "/files/:id/preview", FileController, :preview
     get "/files/:id/variants/:name", FileController, :variant
     get "/files/:id/download", FileController, :download
     get "/storage/:id/object", FileController, :bucket_object

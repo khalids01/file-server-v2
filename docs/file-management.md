@@ -1,6 +1,6 @@
 # File management
 
-Open an application's **Files** tab. The list/grid toggle is persisted as `view=grid` in the URL along with search, sort, tags and pagination. Lists show 25 files per page. Image cards use private generated thumbnails; other files have type placeholders. Click a filename for the details dialog: private preview when available, source dimensions, type, size, upload date, tags, processing state, original storage destination and download.
+Open an application's **Files** tab. The list/grid toggle is persisted as `view=grid` in the URL along with search, sort, tags and pagination. Lists show 25 files per page. Grid cards use a responsive minimum width of 18rem, allowing four or five columns on wide screens. Tag filters accept comma-separated tags in a single-line input. Image cards use private generated thumbnails; other files have type placeholders. Click an image or filename for the details dialog: a private gallery of the primary and ready variants, dimensions, type, size, upload date, tags, processing state, original storage destination and download.
 
 **Select page** selects only the visible page. Individual selection uses accessible checkbox buttons. Clear removes the selection. Changing filters, page, view or application clears selection. Background processing refreshes preserve the selection for files still visible. Switching applications also cancels queued uploads and clears upload results, preventing accidental storage in another application.
 
@@ -10,7 +10,7 @@ Open an application's **Files** tab. The list/grid toggle is persisted as `view=
 
 **Copy private link** writes an absolute session download URL to the clipboard. It is **not a public share link**: the recipient must sign in and have access to that file. Clipboard failures offer the Download button as an alternative. Copying a URL does not create permissions or tokens.
 
-Drag files onto the upload area or choose up to five files. Each entry shows progress and a remove/cancel action. Submit to store completed transfers. Each stored upload gets its own success/failure result. After failed storage, **Retry: reselect file** explains that you must choose/drop it again, because LiveView's consumed temporary bytes are gone. Oversized files and too many entries show validation errors. File size/quota/storage rules remain enforced on the server.
+Drag files onto the upload area or choose up to five files. Image selections show local previews before storage. Each entry shows progress and a remove/cancel action. Submit to store completed transfers. Successful batches clear the selection and show a confirmation. Mixed or failed batches show Uploaded/Failed badges and **Retry failed uploads**; failed temporary uploads remain available until retry, removal or leaving the page. Successful entries are consumed and never uploaded again by retry. Oversized files and too many entries show validation errors. File size/quota/storage rules remain enforced on the server.
 
 ## Where to edit
 

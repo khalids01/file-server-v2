@@ -73,7 +73,7 @@ defmodule AppWeb.StorageInsightsTest do
     {:ok, view, _} = live(c.login, "/dashboard/applications/#{c.app.id}?tab=files")
     {:ok, file} = Storage.upload(c.owner, c.app.id, path, "workflow.png", "image/png")
     flush_dashboard(view)
-    view |> element("#file-details-#{file.id}") |> render_click()
+    view |> element("button[aria-label=\"View workflow.png\"]") |> render_click()
     assert :ok = Storage.process_image(file.id)
     flush_dashboard(view)
 
@@ -83,10 +83,33 @@ defmodule AppWeb.StorageInsightsTest do
            )
 
     assert has_element?(view, "#file-details-dialog", "64 × 40")
-    assert c.login |> get("/files/#{file.id}/download") |> response(200) == bytes
+    primary = c.login |> get("/files/#{file.id}/download") |> response(200)
+    assert byte_size(primary) == file.size
+    assert byte_size(primary) < byte_size(bytes)
     preview = c.login |> get("/files/#{file.id}/variants/display_webp")
     assert response(preview, 200) != ""
     assert get_resp_header(preview, "content-type") == ["image/webp"]
+    view |> element("#file-image-versions button[phx-value-name='original']") |> render_click()
+    assert has_element?(view, "#file-image-gallery img[src='/files/#{file.id}/preview']")
+    render_hook(view, "file_variant", %{"name" => "forged"})
+    assert has_element?(view, "#file-image-gallery img[src='/files/#{file.id}/preview']")
+    primary_preview = c.login |> get("/files/#{file.id}/preview")
+    assert response(primary_preview, 200) == primary
+    assert get_resp_header(primary_preview, "content-type") == ["image/png"]
+    assert get_resp_header(primary_preview, "cache-control") == ["private, no-store"]
+    assert hd(get_resp_header(primary_preview, "content-disposition")) =~ "inline"
+    outsider = user("gallery-outsider-#{Ecto.UUID.generate()}@example.com")
+
+    outsider_conn =
+      build_conn()
+      |> init_test_session(%{})
+      |> AshAuthentication.Phoenix.Plug.store_in_session(outsider)
+
+    assert outsider_conn |> get("/files/#{file.id}/preview") |> response(404)
+    assert c.login |> get("/files/#{c.a.id}/preview") |> response(415)
+    attachment = c.login |> get("/files/#{file.id}/variants/display_webp?download=1")
+    assert response(attachment, 200) != ""
+    assert hd(get_resp_header(attachment, "content-disposition")) =~ "attachment"
     {:ok, _} = Storage.update_tags(c.owner, c.app.id, file.id, ["verified"])
     flush_dashboard(view)
     assert has_element?(view, "#file-details-dialog", "verified")

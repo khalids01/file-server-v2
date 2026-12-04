@@ -26,7 +26,7 @@ defmodule App.Storage.ReliabilityImagesTest do
     %{owner: owner, app: app, source: source, root: root}
   end
 
-  test "real native variants preserve original, dimensions and private ownership", ctx do
+  test "new primaries are compressed and variants retain dimensions and private ownership", ctx do
     assert {:ok, file} =
              Storage.upload(ctx.owner, ctx.app.id, ctx.source, "photo.png", "image/png")
 
@@ -62,7 +62,10 @@ defmodule App.Storage.ReliabilityImagesTest do
     end
 
     assert {:ok, original} = Storage.download(ctx.owner, file.id)
-    assert File.read!(original.path) == File.read!(ctx.source)
+    assert File.stat!(original.path).size == file.size
+    assert file.size < File.stat!(ctx.source).size
+    assert {:ok, image} = Image.open(original.path)
+    assert Image.shape(image) == {640, 400, 3}
     outsider = user("variant-outsider@example.com")
     assert {:error, _} = Storage.download_variant(outsider, file.id, "thumbnail")
     assert {:error, _} = Storage.download_variant(ctx.owner, file.id, "arbitrary")
@@ -84,6 +87,12 @@ defmodule App.Storage.ReliabilityImagesTest do
     ])
 
     assert {:ok, file} = Storage.upload(ctx.owner, ctx.app.id, ctx.source, "one.png", "image/png")
+    size = file.size
+
+    App.Repo.query!("UPDATE account_storage SET quota_bytes=$2 WHERE user_id=$1", [
+      Ecto.UUID.dump!(ctx.owner.id),
+      size
+    ])
 
     app2 =
       Ash.create!(App.Applications.Application, %{name: "Second", slug: "second"},
@@ -122,6 +131,32 @@ defmodule App.Storage.ReliabilityImagesTest do
     assert Quota.status_for_user(ctx.owner.id).used_bytes == b.size
     assert {:error, :accounting_corrupt} = Quota.adjust(ctx.owner.id, -b.size - 1, 0)
     assert Quota.status_for_user(ctx.owner.id).used_bytes == b.size
+  end
+
+  test "large JPEG primary shrinks substantially and existing stored bytes stay unchanged", ctx do
+    source = Path.join(ctx.root, "large.jpg")
+    {:ok, noise} = Vix.Vips.Operation.gaussnoise(3600, 2400, sigma: 40, seed: 1)
+    {:ok, _} = Image.write(noise, source, quality: 100)
+    source_size = File.stat!(source).size
+    # A pre-existing file bypasses image handling here to model old stored content.
+    {:ok, existing} =
+      Storage.upload(ctx.owner, ctx.app.id, source, "existing.bin", "application/octet-stream")
+
+    assert {:ok, primary} =
+             Storage.upload(ctx.owner, ctx.app.id, source, "large.jpg", "image/jpeg")
+
+    assert primary.size < source_size * 0.5
+    {:ok, downloaded} = Storage.download(ctx.owner, primary.id)
+    {:ok, decoded} = Image.open(downloaded.path)
+    {width, height, _} = Image.shape(decoded)
+    assert width in 2550..2560 and height in 1700..1707
+    assert File.stat!(downloaded.path).size == primary.size
+    assert Quota.status_for_user(ctx.owner.id).used_bytes == source_size + primary.size
+    {:ok, old} = Storage.download(ctx.owner, existing.id)
+    assert File.read!(old.path) == File.read!(source)
+    assert :ok = Storage.process_image(primary.id)
+    {:ok, after_processing} = Storage.download(ctx.owner, primary.id)
+    assert File.read!(after_processing.path) == File.read!(downloaded.path)
   end
 
   test "orientation is applied, metadata stripped, small images never upscaled", ctx do

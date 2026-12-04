@@ -91,6 +91,38 @@ defmodule AppWeb.GlobalFilesTest do
     assert Enum.any?(Storage.files(c.owner, c.other_app.id), &(&1.filename == "new-global.txt"))
   end
 
+  test "global retry button uses the selected application and retained upload",
+       %{conn: conn} = c do
+    login =
+      conn |> init_test_session(%{}) |> AshAuthentication.Phoenix.Plug.store_in_session(c.owner)
+
+    {:ok, view, _} = live(login, "/dashboard/files")
+    view |> element("#global-upload-open") |> render_click()
+    render_hook(view, "validate_files", %{"application_id" => c.app.id})
+
+    App.Repo.query!("UPDATE account_storage SET quota_bytes=used_bytes WHERE user_id=$1", [
+      Ecto.UUID.dump!(c.owner.id)
+    ])
+
+    upload =
+      file_input(view, "#global-upload", :documents, [
+        %{name: "retry.txt", content: "retry", type: "text/plain"}
+      ])
+
+    render_upload(upload, "retry.txt")
+    view |> form("#global-upload", %{application_id: c.app.id}) |> render_submit()
+    assert has_element?(view, "#global-upload-results", "Failed")
+
+    App.Repo.query!("UPDATE account_storage SET quota_bytes=used_bytes+100 WHERE user_id=$1", [
+      Ecto.UUID.dump!(c.owner.id)
+    ])
+
+    view |> element("#global-upload-results button") |> render_click()
+    assert has_element?(view, "#global-upload-results", "Uploaded 1 file(s)")
+    assert :sys.get_state(view.pid).socket.assigns.uploads.documents.entries == []
+    assert Enum.any?(Storage.files(c.owner, c.app.id), &(&1.filename == "retry.txt"))
+  end
+
   test "closing the upload modal clears queued files and allows reopening", c do
     {:ok, view, _} = live(login(build_conn(), c.owner), "/dashboard/files")
     view |> element("#global-upload-open") |> render_click()

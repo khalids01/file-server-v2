@@ -25,10 +25,12 @@ defmodule AppWeb.DashboardLive do
        file_search: "",
        file_view: "list",
        selected_files: MapSet.new(),
+       file_variant: "display_webp",
        file_details: nil,
        bulk_dialog: nil,
        bulk_feedback: nil,
        bulk_errors: [],
+       upload_notice: nil,
        upload_results: [],
        file_sort: "newest",
        file_page: 1,
@@ -64,7 +66,7 @@ defmodule AppWeb.DashboardLive do
         Enum.reduce(socket.assigns.uploads.documents.entries, socket, fn entry, acc ->
           cancel_upload(acc, :documents, entry.ref)
         end)
-        |> assign(upload_results: [])
+        |> assign(upload_results: [], upload_notice: nil)
       else
         socket
       end
@@ -138,6 +140,44 @@ defmodule AppWeb.DashboardLive do
     else
       {:noreply, socket}
     end
+  end
+
+  defp store_uploads(socket) do
+    {socket, results} =
+      AppWeb.UploadHelpers.store(socket, fn path, entry ->
+        App.Storage.upload(
+          socket.assigns.current_user,
+          socket.assigns.selected_app.id,
+          path,
+          entry.client_name,
+          entry.client_type
+        )
+      end)
+
+    results = Enum.map(results, & &1.result)
+    failed? = Enum.any?(results, fn result -> not match?({:ok, _}, result) end)
+
+    socket =
+      cond do
+        Enum.any?(results, &(&1 == {:error, :quota_exceeded})) ->
+          put_flash(
+            socket,
+            :error,
+            "Account storage quota reached. Delete files or contact the administrator for more space."
+          )
+
+        failed? ->
+          put_flash(
+            socket,
+            :error,
+            "Some files could not be stored. Fix the issue and retry the failed uploads."
+          )
+
+        true ->
+          put_flash(socket, :info, "Files uploaded")
+      end
+
+    {:noreply, socket |> load_storage(sync_url: true) |> load_apps()}
   end
 
   defp refresh_dashboard(socket) do
@@ -234,9 +274,17 @@ defmodule AppWeb.DashboardLive do
            socket.assigns.selected_app.id,
            id
          ) do
-      {:ok, file} -> {:noreply, assign(socket, file_details: file)}
+      {:ok, file} -> {:noreply, assign(socket, file_details: file, file_variant: "display_webp")}
       _ -> {:noreply, put_flash(socket, :error, "File unavailable")}
     end
+  end
+
+  def handle_event("file_variant", %{"name" => name}, socket) do
+    file = socket.assigns.file_details
+
+    if file && Enum.any?(AppWeb.FileComponents.file_versions(file), &(&1.name == name)),
+      do: {:noreply, assign(socket, file_variant: name)},
+      else: {:noreply, socket}
   end
 
   def handle_event("toggle_file", %{"id" => id}, socket) do
@@ -296,15 +344,6 @@ defmodule AppWeb.DashboardLive do
     else
       _ -> {:noreply, put_flash(socket, :error, "Invalid tags. Use up to 20 tags, one per line.")}
     end
-  end
-
-  def handle_event("retry_upload", _, socket) do
-    {:noreply,
-     put_flash(
-       socket,
-       :info,
-       "Choose or drop the failed file again, then upload. Its temporary bytes are no longer available."
-     )}
   end
 
   def handle_event("new_application", _, socket),
@@ -406,13 +445,14 @@ defmodule AppWeb.DashboardLive do
      end)}
   end
 
-  def handle_event("validate_files", _, socket), do: {:noreply, socket}
+  def handle_event("validate_files", _, socket),
+    do: {:noreply, assign(socket, upload_notice: nil)}
 
   def handle_event("filter_files", params, socket) do
     search = file_param(params["search"], 200)
     sort = if params["sort"] in App.Storage.file_sorts(), do: params["sort"], else: "newest"
 
-    case parse_tags_input(params["tags"]) do
+    case parse_filter_tags(params["tags"]) do
       {:ok, tags} ->
         {:noreply,
          push_patch(
@@ -434,48 +474,16 @@ defmodule AppWeb.DashboardLive do
   end
 
   def handle_event("cancel_upload", %{"ref" => ref}, socket),
-    do: {:noreply, cancel_upload(socket, :documents, ref)}
+    do: {:noreply, socket |> cancel_upload(:documents, ref) |> AppWeb.UploadHelpers.discard(ref)}
 
   def handle_event("upload_files", _, socket) do
-    results =
-      consume_uploaded_entries(socket, :documents, fn %{path: path}, entry ->
-        result =
-          App.Storage.upload(
-            socket.assigns.current_user,
-            socket.assigns.selected_app.id,
-            path,
-            entry.client_name,
-            entry.client_type
-          )
+    {_done, pending} = uploaded_entries(socket, :documents)
 
-        {:ok, %{name: entry.client_name, result: result}}
-      end)
-
-    socket = assign(socket, upload_results: results)
-    results = Enum.map(results, & &1.result)
-    failed? = Enum.any?(results, fn result -> not match?({:ok, _}, result) end)
-
-    socket =
-      cond do
-        Enum.any?(results, &(&1 == {:error, :quota_exceeded})) ->
-          put_flash(
-            socket,
-            :error,
-            "Account storage quota reached. Delete files or contact the administrator for more space."
-          )
-
-        failed? ->
-          put_flash(
-            socket,
-            :error,
-            "Some files could not be stored. Check the connection and select those files again."
-          )
-
-        true ->
-          put_flash(socket, :info, "Files uploaded")
-      end
-
-    {:noreply, socket |> load_storage(sync_url: true) |> load_apps()}
+    if pending != [] do
+      {:noreply, put_flash(socket, :error, "Wait for the selected files to finish transferring.")}
+    else
+      store_uploads(socket)
+    end
   end
 
   def handle_event("edit_file_tags", %{"id" => id}, socket) do
@@ -694,13 +702,6 @@ defmodule AppWeb.DashboardLive do
 
   defp restream_files(socket), do: stream(socket, :files, socket.assigns.files, reset: true)
 
-  defp display_variant(file),
-    do: Enum.find(file.variants, &(&1.name == "display_webp" and &1.status == "ready"))
-
-  defp upload_result({:ok, _}), do: "Uploaded"
-  defp upload_result({:error, :quota_exceeded}), do: "Account storage quota reached"
-  defp upload_result(_), do: "Upload failed · reselect the file to retry"
-
   defp load_apps(socket) do
     apps =
       Application
@@ -848,8 +849,8 @@ defmodule AppWeb.DashboardLive do
   end
 
   defp format_bytes(size) when size < 1024, do: "#{size} B"
-  defp format_bytes(size) when size < 1024 * 1024, do: "#{Float.round(size / 1024, 1)} KB"
-  defp format_bytes(size), do: "#{Float.round(size / (1024 * 1024), 1)} MB"
+  defp format_bytes(size) when size < 1024 * 1024, do: "#{Float.round(size / 1024, 1)} KiB"
+  defp format_bytes(size), do: "#{Float.round(size / (1024 * 1024), 1)} MiB"
 
   defp file_param(value, max) when is_binary(value) do
     String.trim(value) |> String.slice(0, max)
@@ -874,6 +875,16 @@ defmodule AppWeb.DashboardLive do
   defp file_tags_param(%{"tags" => tags}) when is_list(tags), do: Enum.filter(tags, &is_binary/1)
   defp file_tags_param(%{"tags" => tag}) when is_binary(tag), do: [tag]
   defp file_tags_param(_), do: []
+
+  defp parse_filter_tags(value) when is_binary(value) do
+    value
+    |> String.split(~r/[,\r\n]+/, trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> App.Storage.validate_tags_filter()
+  end
+
+  defp parse_filter_tags(value), do: parse_tags_input(value)
 
   defp parse_tags_input(nil), do: {:ok, []}
   defp parse_tags_input(""), do: {:ok, []}

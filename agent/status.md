@@ -375,3 +375,27 @@ Hex audit (clean). Disposable PostgreSQL on 5434 stopped afterward; the user's
 Podman PostgreSQL on 5432 and its credentials were not changed or accessed.
 No commit, push or Command Code use. Existing uncommitted vault-removal work
 was preserved.
+
+
+## Upload feedback, application gallery and primary compression — 2026-12-05
+
+New static PNG/JPEG/WebP uploads compress the primary in the isolated libvips
+process using v1-style settings and a 2560 px maximum edge. Larger encoded results
+fall back to source bytes. Existing stored uploads are not rewritten. Reservations
+and stored sizes use actual output bytes; generated variants remain separately
+charged. Primary encoding has bounded admission, pixel limits and deadlines.
+
+Application and global Files share local selection previews, real retry of retained
+failed uploads, mixed-result badges and successful-batch clearing. Successful files
+are not retried. Application tag filters are single-line comma-separated inputs;
+responsive grids fit four/five cards at suitable widths. Images open the details
+modal with a selectable primary/variant gallery, dimensions, sizes and downloads.
+Primary inline previews validate raster signatures and enforce owner access.
+
+Verification: 190 Elixir tests and 16 JavaScript tests; mix precommit, asset build
+and Ash codegen check. A generated 3600×2400 JPEG compressed to less than half its
+source size and within 2560 px; this is a synthetic fixture, not a measurement of
+the user's photo. Tests cover mixed and global retry without reselection/duplicates,
+gallery switching, download disposition, quota bytes and preview isolation.
+Browser access host remains unavailable, so desktop/mobile visual QA is pending.
+No real provider resources or actual application database were used.
