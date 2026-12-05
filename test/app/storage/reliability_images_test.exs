@@ -49,7 +49,7 @@ defmodule App.Storage.ReliabilityImagesTest do
     assert :ok = App.Storage.Workers.ImageProcessingWorker.perform(job)
     fresh = App.Repo.get!(StoredFile, file.id) |> Ash.load!(:variants, authorize?: false)
     assert fresh.processing_state == "ready"
-    assert length(fresh.variants) == 3
+    assert length(fresh.variants) == 4
 
     for variant <- fresh.variants do
       assert variant.status == "ready"
@@ -58,7 +58,12 @@ defmodule App.Storage.ReliabilityImagesTest do
       {w, h, _} = Image.shape(image)
       assert {w, h} == {variant.width, variant.height}
       assert w <= 640 and h <= 400
-      if variant.name == "thumbnail", do: assert(w <= 320 and h <= 320)
+      if variant.name in ["thumbnail", "thumbnail_original"], do: assert({w, h} == {128, 80})
+
+      expected_type =
+        if variant.name in ["thumbnail", "display_webp"], do: "image/webp", else: "image/png"
+
+      assert download.content_type == expected_type
     end
 
     assert {:ok, original} = Storage.download(ctx.owner, file.id)
@@ -171,6 +176,9 @@ defmodule App.Storage.ReliabilityImagesTest do
     assert fresh.processing_state == "ready"
 
     for v <- fresh.variants do
+      assert v.content_type ==
+               if(v.name in ["thumbnail", "display_webp"], do: "image/webp", else: "image/jpeg")
+
       assert {v.width, v.height} == {40, 64}
       {:ok, download} = Storage.download_variant(ctx.owner, file.id, v.name)
       refute File.read!(download.path) =~ "Exif"

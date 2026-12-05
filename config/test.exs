@@ -50,3 +50,6 @@ config :app, Oban, testing: :manual, queues: false, plugins: false
 # Sort query params output of verified routes for robust url comparisons
 config :phoenix,
   sort_verified_routes_query_params: true
+
+# Queue sampling is exercised explicitly in sandboxed tests.
+config :app, :monitor_queue_polling, false

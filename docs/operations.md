@@ -59,3 +59,9 @@ python3 scripts/verify_backup_restore.py
 The rehearsal insists on the Compose service mapped to `127.0.0.1:5434`, clones `app_test` into random temporary databases, seeds file metadata/accounting and local bytes, runs the actual backup tool, restores to a different temporary database/directory, checks bytes/counters/permissions and unsafe-target rejection, then removes its temporary databases/files. Run it when no tests are concurrently writing `app_test`. It never accepts a production URL or reads `.env`.
 
 Verified in this milestone: real local uploads, isolated native image generation, API access, failed-delete accounting/recovery, usage UI updates, and this real PostgreSQL/local restore rehearsal. S3 signing/streaming/failure paths use isolated Req fixtures; a real provider bucket still needs explicit staging verification. Browser visual QA was unavailable. No production backup freshness is inferred or displayed.
+
+## Monitoring
+
+See [monitoring](monitoring.md) for the in-process metrics, development dashboard,
+plain-language interpretation and limits. Production history, alerts and external
+error tracking are not configured by instrumentation alone.

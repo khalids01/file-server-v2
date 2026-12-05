@@ -93,7 +93,7 @@ defmodule AppWeb.FileComponents do
       </div>
       <div
         id="file-image-versions"
-        class="grid grid-cols-2 gap-2 sm:grid-cols-4"
+        class="grid grid-cols-2 gap-2 sm:grid-cols-5"
         role="group"
         aria-label="Image versions"
       >
@@ -147,9 +147,11 @@ defmodule AppWeb.FileComponents do
             name: variant.name,
             label:
               %{
-                "thumbnail" => "Thumbnail · WebP",
-                "display_webp" => "Display · WebP",
-                "display_jpeg" => "Display · JPEG"
+                "thumbnail" => "Thumbnail WebP",
+                "thumbnail_original" => "Thumbnail",
+                "display" => "Display",
+                "display_webp" => "Display WebP",
+                "display_jpeg" => "Display JPEG"
               }[variant.name] || variant.name,
             size: variant.size,
             width: variant.width,
@@ -160,7 +162,15 @@ defmodule AppWeb.FileComponents do
           }
         end)
 
-      [original | Enum.sort_by(variants, & &1.name)]
+      order = %{
+        "display" => 0,
+        "display_jpeg" => 0,
+        "display_webp" => 1,
+        "thumbnail_original" => 2,
+        "thumbnail" => 3
+      }
+
+      [original | Enum.sort_by(variants, &Map.get(order, &1.name, 4))]
     else
       []
     end

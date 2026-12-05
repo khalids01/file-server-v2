@@ -470,6 +470,12 @@ defmodule App.Storage do
 
   # ---- upload lifecycle ----
   def upload(actor, app_id, path, filename, content_type, opts \\ []) do
+    App.Monitoring.measure(:upload, fn ->
+      monitored_upload(actor, app_id, path, filename, content_type, opts)
+    end)
+  end
+
+  defp monitored_upload(actor, app_id, path, filename, content_type, opts) do
     limit = max_file_size()
 
     with :ok <- validate_optional_tags(Keyword.get(opts, :tags)),
@@ -513,7 +519,11 @@ defmodule App.Storage do
         result =
           :global.trans(
             {__MODULE__.PrimaryImage, self()},
-            fn -> create_variant(path, dir, "primary", 2560, info.format, size) end,
+            fn ->
+              App.Monitoring.measure(:image_primary, fn ->
+                create_variant(path, dir, "primary", 2560, info.format, size)
+              end)
+            end,
             [node()],
             0
           )
@@ -720,6 +730,10 @@ defmodule App.Storage do
 
   # ---- download ----
   def download(actor, id) do
+    App.Monitoring.measure(:download, fn -> monitored_download(actor, id) end)
+  end
+
+  defp monitored_download(actor, id) do
     with {:ok, %StoredFile{} = file} <- Ash.get(StoredFile, id, actor: actor, load: [:variants]),
          true <- file.status == "ready" do
       conn = load_connection(file.connection_id)
@@ -731,8 +745,20 @@ defmodule App.Storage do
     _ -> {:error, :unavailable}
   end
 
-  def download_variant(actor, id, variant_name)
-      when variant_name in ["thumbnail", "display_webp", "display_jpeg"] do
+  def download_variant(actor, id, variant_name) do
+    App.Monitoring.measure(:download_variant, fn ->
+      monitored_download_variant(actor, id, variant_name)
+    end)
+  end
+
+  defp monitored_download_variant(actor, id, variant_name)
+       when variant_name in [
+              "thumbnail",
+              "thumbnail_original",
+              "display",
+              "display_webp",
+              "display_jpeg"
+            ] do
     with {:ok, %StoredFile{} = file} <- Ash.get(StoredFile, id, actor: actor, load: [:variants]),
          true <- file.status == "ready",
          %StoredFileVariant{} = v <-
@@ -747,7 +773,7 @@ defmodule App.Storage do
     _ -> {:error, :unavailable}
   end
 
-  def download_variant(_, _, _), do: {:error, :unavailable}
+  defp monitored_download_variant(_, _, _), do: {:error, :unavailable}
 
   defp fetch_download_object(nil, key, filename, _size, content_type) do
     with {:ok, path} <- Local.path(key),
@@ -780,6 +806,10 @@ defmodule App.Storage do
 
   # ---- delete ----
   def delete(actor, id) do
+    App.Monitoring.measure(:delete, fn -> monitored_delete(actor, id) end)
+  end
+
+  defp monitored_delete(actor, id) do
     with {:ok, %StoredFile{} = file} <- Ash.get(StoredFile, id, actor: actor, load: [:variants]) do
       with :ok <- request_delete(file), do: cleanup_delete(file.id)
     else
@@ -995,7 +1025,7 @@ defmodule App.Storage do
             file.status != "ready" -> :ok
             file.processing_state not in ["queued", "processing"] -> :ok
             not is_nil(file.delete_requested_at) -> :ok
-            true -> do_process_image(file)
+            true -> App.Monitoring.measure(:image_process, fn -> do_process_image(file) end)
           end
 
         _ ->
@@ -1258,25 +1288,12 @@ defmodule App.Storage do
     _ -> {:error, :variant_failed}
   end
 
-  defp variant_specs(:jpeg),
+  defp variant_specs(format) when format in [:jpeg, :png, :webp],
     do: [
-      %{name: "thumbnail", max_dim: 320, format: :webp},
+      %{name: "thumbnail", max_dim: 128, format: :webp},
+      %{name: "thumbnail_original", max_dim: 128, format: format},
       %{name: "display_webp", max_dim: 1280, format: :webp},
-      %{name: "display_jpeg", max_dim: 1280, format: :jpeg}
-    ]
-
-  defp variant_specs(:png),
-    do: [
-      %{name: "thumbnail", max_dim: 320, format: :webp},
-      %{name: "display_webp", max_dim: 1280, format: :webp},
-      %{name: "display_jpeg", max_dim: 1280, format: :jpeg}
-    ]
-
-  defp variant_specs(:webp),
-    do: [
-      %{name: "thumbnail", max_dim: 320, format: :webp},
-      %{name: "display_webp", max_dim: 1280, format: :webp},
-      %{name: "display_jpeg", max_dim: 1280, format: :jpeg}
+      %{name: "display", max_dim: 1280, format: format}
     ]
 
   defp variant_specs(_), do: []
@@ -1556,8 +1573,12 @@ defmodule App.Storage do
         else: attrs
 
     case fresh |> Ash.Changeset.for_update(:internal_update, attrs) |> internal_update() do
-      {:ok, _} -> :ok
-      {:error, _} -> {:error, :update_failed}
+      {:ok, _} ->
+        App.Monitoring.image_state(state, reason)
+        :ok
+
+      {:error, _} ->
+        {:error, :update_failed}
     end
   end
 

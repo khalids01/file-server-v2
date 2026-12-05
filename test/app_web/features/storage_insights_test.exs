@@ -83,6 +83,16 @@ defmodule AppWeb.StorageInsightsTest do
            )
 
     assert has_element?(view, "#file-details-dialog", "64 × 40")
+
+    assert Enum.map(
+             AppWeb.FileComponents.file_versions(
+               App.Repo.get!(App.Storage.StoredFile, file.id)
+               |> Ash.load!(:variants, authorize?: false)
+             ),
+             & &1.label
+           ) ==
+             ["Primary", "Display", "Display WebP", "Thumbnail", "Thumbnail WebP"]
+
     primary = c.login |> get("/files/#{file.id}/download") |> response(200)
     assert byte_size(primary) == file.size
     assert byte_size(primary) < byte_size(bytes)

@@ -72,7 +72,7 @@ defmodule App.Storage.S3 do
 
       options = Keyword.merge(options, Application.get_env(:app, :storage_s3_request_options, []))
 
-      case Req.request(Keyword.merge(options, opts)) do
+      case App.Monitoring.s3_request(Keyword.merge(options, opts), s3_operation(method)) do
         {:ok, %{private: %{oversize: true}}} -> {:error, :unavailable}
         {:ok, %{status: status}} when status in 200..299 -> :ok
         _ -> {:error, :unavailable}
@@ -83,6 +83,12 @@ defmodule App.Storage.S3 do
   rescue
     _ -> {:error, :unavailable}
   end
+
+  defp s3_operation(:get), do: :s3_get
+  defp s3_operation(:put), do: :s3_put
+  defp s3_operation(:delete), do: :s3_delete
+  defp s3_operation(:head), do: :s3_head
+  defp s3_operation(_), do: :s3_other
 
   def put(connection, key, path, size),
     do:
@@ -199,7 +205,7 @@ defmodule App.Storage.S3 do
 
     options = Keyword.merge(options, Application.get_env(:app, :storage_s3_request_options, []))
 
-    case Req.request(options) do
+    case App.Monitoring.s3_request(options, :s3_list) do
       {:ok, %{private: %{oversize: true}}} -> {:error, :unavailable}
       {:ok, %{status: 200, private: private}} -> {:ok, Map.get(private, :list_acc, "")}
       {:ok, %{status: status}} when status in [401, 403] -> {:error, :forbidden}

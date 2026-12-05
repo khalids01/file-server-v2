@@ -399,3 +399,35 @@ the user's photo. Tests cover mixed and global retry without reselection/duplica
 gallery switching, download disposition, quota bytes and preview isolation.
 Browser access host remains unavailable, so desktop/mobile visual QA is pending.
 No real provider resources or actual application database were used.
+
+
+## Smaller paired thumbnails — 2026-12-05
+
+New image processing generates 128 px source-format and WebP thumbnails, a 60% reduction
+in each maximum dimension from 320 px. Existing stored variants are not rewritten.
+The gallery orders Primary, Display, Display WebP, Thumbnail, Thumbnail
+WebP. The existing `thumbnail` WebP route is retained for file cards;
+`thumbnail_original` uses the same private session/scoped API access checks.
+Display and Thumbnail retain the source format rather than forcing JPEG. Existing
+`display_jpeg` variants remain accessible; old uploads are not rewritten.
+
+Verified: mix precommit (190 Elixir tests) and asset build passed. Browser visual
+QA remains unavailable. No commit or push made for this follow-up.
+
+
+## Monitoring instrumentation (step 1) — 2026-12-05
+
+Added payload-free telemetry for HTTP traffic/errors/latency, storage operations
+and bytes, provider exchanges/timeouts, database errors/waits, image state outcomes,
+Oban execution/retry exhaustion and sampled queue counts/oldest runnable age.
+Labels exclude identifiers, secrets, paths and payloads. A single bounded aggregate
+query per node runs every 30 seconds; failures signal missing samples, not zero load.
+Existing development LiveDashboard consumes the definitions. No production dashboard
+exposure, exporter, persistent history, error service, alerts or external account
+configuration was added. See docs/monitoring.md for beginner guidance and limits.
+
+Existing uncommitted source-format/128px thumbnail work is preserved. No commit or
+push made. mix precommit passed with 197 Elixir tests, including provider timeout
+redaction, missing database timing fields, image-state failures and failed queue
+collection without false zero counts. Disposable PostgreSQL was stopped afterward.
+No real S3 provider or actual application database was used.

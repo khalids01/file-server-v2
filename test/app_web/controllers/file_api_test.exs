@@ -470,7 +470,13 @@ defmodule AppWeb.FileApiTest do
     assert get_resp_header(preview, "content-disposition") |> hd() =~ "inline"
     metadata = authorized(ctx.token) |> get("/api/v2/files/#{file.id}") |> json_response(200)
     assert metadata["data"]["processingState"] == "ready"
-    assert length(metadata["data"]["variants"]) == 3
+    assert length(metadata["data"]["variants"]) == 4
+
+    original_format =
+      authorized(ctx.token) |> get("/api/v2/files/#{file.id}/variants/thumbnail_original")
+
+    assert response(original_format, 200) != ""
+    assert get_resp_header(original_format, "content-type") == ["image/png"]
 
     other =
       Ash.create!(Applications.Application, %{name: "Other", slug: "other"}, actor: ctx.owner)

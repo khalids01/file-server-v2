@@ -14,13 +14,14 @@ Deletion attempts physical removal immediately. Metadata/counters remain until a
 
 ## Image pipeline
 
-New PNG, JPEG and static WebP uploads are validated using their bytes and compressed **before primary storage**. The primary keeps its format, applies orientation, strips metadata and fits within 2560 px without upscaling. JPEG uses quality 80 with optimized progressive encoding and 4:2:0 subsampling; WebP uses quality 80; PNG uses palette quantization and compression level 9. This is lossy: keep a separate original if needed. If encoding would grow the file, uploaded bytes are retained. Existing uploads are not rewritten. The database and quota use actual stored bytes. Oban subsequently generates three private variants:
+New PNG, JPEG and static WebP uploads are validated using their bytes and compressed **before primary storage**. The primary keeps its format, applies orientation, strips metadata and fits within 2560 px without upscaling. JPEG uses quality 80 with optimized progressive encoding and 4:2:0 subsampling; WebP uses quality 80; PNG uses palette quantization and compression level 9. This is lossy: keep a separate original if needed. If encoding would grow the file, uploaded bytes are retained. Existing uploads are not rewritten. The database and quota use actual stored bytes. Oban subsequently generates four private variants. Display and Thumbnail retain the primary’s format (PNG stays PNG; JPEG stays JPEG); WebP versions are separate web-delivery alternatives. These source-format variants are resized/compressed derivatives, not untouched source bytes. Existing `display_jpeg` downloads remain available without rewriting old uploads:
 
 | Name | Format | Maximum longest edge |
 | --- | --- | --- |
-| `thumbnail` | WebP | 320 px |
+| `thumbnail` | WebP | 128 px |
+| `thumbnail_original` | Source format | 128 px |
 | `display_webp` | WebP | 1280 px |
-| `display_jpeg` | JPEG | 1280 px |
+| `display` | Source format | 1280 px |
 
 The Image/Vix/libvips worker applies orientation, strips output metadata and never upscales. SVG, GIF, animated PNG/WebP and unsupported formats are skipped. Corrupt inputs fail safely. Valid earlier variants may remain available if a later variant fails; retry reuses ready variants. Primary downloads remain available. The Files dashboard shows previews, processing status, retry controls and account storage usage; owner-scoped PubSub notifications refresh changed data without recurring polling.
 
