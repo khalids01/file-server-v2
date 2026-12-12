@@ -15,3 +15,21 @@ export const Clipboard = {
   },
   destroyed() { this.el.removeEventListener("click", this.copy) },
 }
+
+export const CopyApiKey = {
+  mounted() {
+    this.copy = async () => {
+      const key = document.getElementById("created-api-key-value")
+      const status = document.getElementById("copy-api-key-status")
+
+      try {
+        await navigator.clipboard.writeText(key.textContent.trim())
+        status.textContent = "Copied to clipboard."
+      } catch {
+        status.textContent = "Could not copy. Select the key and copy it manually."
+      }
+    }
+    this.el.addEventListener("click", this.copy)
+  },
+  destroyed() { this.el.removeEventListener("click", this.copy) },
+}

@@ -138,7 +138,7 @@
       class="flex flex-wrap gap-1 rounded-lg border border-border bg-muted p-1"
       aria-label="Application sections"
     >
-      <.button
+      <.link
         :for={
           {title, tab} <- [
             {"Settings", "settings"},
@@ -148,9 +148,15 @@
           ]
         }
         patch={~p"/dashboard/applications/#{@selected_app.id}?tab=#{tab}"}
-        variant={if @tab == tab, do: "secondary", else: "ghost"}
+        class={[
+          "rounded-md px-4 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2",
+          if(@tab == tab,
+            do: "bg-primary text-primary-foreground shadow-sm",
+            else: "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+          )
+        ]}
         aria-current={if @tab == tab, do: "page"}
-      >{title}</.button>
+      >{title}</.link>
     </nav>
     <section :if={@tab == "usage" && @app_insights} id="application-usage" class="space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-3">
@@ -607,38 +613,82 @@
             {"Read, write & delete", "manage"}
           ]}
         />
-        <.button class="mb-2">Issue key</.button>
+        <.button class="mb-2"><.icon name="hero-plus" />Create API key</.button>
       </.form>
       <div
         :if={@plaintext_key}
         id="new-api-key"
         class="mt-5 rounded-xl border border-border bg-warning p-4"
       >
-        <p class="mb-2 text-xs font-semibold text-warning-foreground">
-          Copy now. This is the only time the complete key is displayed.
-        </p><code class="block break-all select-all text-sm text-warning-foreground">{@plaintext_key}</code>
+        <p class="font-semibold text-warning-foreground">API key created</p>
+        <p class="mt-1 text-sm text-warning-foreground">
+          Save this key now. The full key is shown only once.
+        </p>
+        <div class="mt-3 flex flex-wrap items-center gap-3">
+          <code
+            id="created-api-key-value"
+            class="min-w-0 flex-1 select-all break-all text-sm text-warning-foreground"
+          >{@plaintext_key}</code>
+          <.button id="copy-api-key" type="button" variant="outline" phx-hook="CopyApiKey">
+            <.icon name="hero-clipboard" /> Copy key
+          </.button>
+        </div>
+        <p id="copy-api-key-status" role="status" class="text-sm text-warning-foreground"></p>
       </div>
-      <div id="keys" phx-update="stream" class="mt-6 space-y-2">
-        <div
-          :for={{dom_id, key} <- @streams.keys}
-          id={dom_id}
-          class="flex flex-wrap items-center justify-between gap-3 border-t border-border py-4"
-        >
-          <div>
-            <p class="text-sm font-semibold">
-              {key.name}
-              <span class="font-mono text-xs font-normal text-muted-foreground">…{key.fingerprint}</span>
-            </p><p class="mt-1 text-xs text-muted-foreground">
-              {Enum.join(key.scopes, ", ")} · {if key.revoked_at,
-                do: "Revoked",
-                else: "Expires " <> Calendar.strftime(key.expires_at, "%d %b %Y")}
-            </p>
-          </div><.button
-            :if={!key.revoked_at}
-            variant="outline"
-            phx-click="revoke_key"
-            phx-value-id={key.id}
-          >Revoke</.button>
+      <div class="mt-8 overflow-hidden rounded-lg border border-border">
+        <h3 class="border-b border-border px-4 py-3 text-sm font-semibold">Saved keys</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-muted text-muted-foreground">
+              <tr>
+                <th scope="col" class="px-4 py-3 font-medium">Key</th>
+                <th scope="col" class="px-4 py-3 font-medium">Permissions</th>
+                <th scope="col" class="px-4 py-3 font-medium">Expires</th>
+                <th scope="col" class="px-4 py-3 font-medium">Status</th>
+                <th scope="col" class="px-4 py-3 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="keys" phx-update="stream" class="divide-y divide-border">
+              <tr id="keys-empty" class="hidden only:table-row">
+                <td colspan="5" class="px-4 py-8 text-center text-muted-foreground">
+                  No API keys yet. Create a key to get started.
+                </td>
+              </tr>
+              <tr :for={{dom_id, key} <- @streams.keys} id={dom_id}>
+                <td class="px-4 py-3">
+                  <span class="block break-all font-semibold">{key.name}</span>
+                  <code class="text-xs text-muted-foreground">…{key.fingerprint}</code>
+                </td>
+                <td class="px-4 py-3">
+                  <div class="flex flex-wrap gap-1">
+                    <span :for={scope <- key.scopes} class="rounded-md bg-muted px-2 py-1 text-xs">{scope}</span>
+                  </div>
+                </td>
+                <td class="whitespace-nowrap px-4 py-3">
+                  {Calendar.strftime(key.expires_at, "%d %b %Y")}
+                </td>
+                <td class="px-4 py-3">
+                  <span class="rounded-full border border-border px-2 py-1 text-xs">
+                    {cond do
+                      key.revoked_at -> "Revoked"
+                      DateTime.compare(key.expires_at, DateTime.utc_now()) != :gt -> "Expired"
+                      true -> "Active"
+                    end}
+                  </span>
+                </td>
+                <td class="px-4 py-3 text-right">
+                  <.button
+                    :if={!key.revoked_at}
+                    variant="outline"
+                    phx-click="revoke_key"
+                    phx-value-id={key.id}
+                  >
+                    Revoke
+                  </.button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
       <p class="mt-5 text-xs leading-6 text-muted-foreground">

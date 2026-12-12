@@ -1,4 +1,4 @@
-import {Clipboard} from "./clipboard.mjs"
+import {Clipboard, CopyApiKey} from "./clipboard.mjs"
 import {Dialog, Select} from "./controls.mjs"
 import {Sidebar} from "./sidebar.mjs"
 import {initUserMenus} from "./user_menu.mjs"
@@ -36,7 +36,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, Sidebar, Dialog, Select, Clipboard},
+  hooks: {...colocatedHooks, Sidebar, Dialog, Select, Clipboard, CopyApiKey},
 })
 
 // Show progress bar on live navigation and form submits
