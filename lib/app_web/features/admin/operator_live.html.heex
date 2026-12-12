@@ -23,6 +23,16 @@
       Accounts
       <span class="ml-2 text-xs font-normal text-muted-foreground">{@user_count} on this page</span>
     </h2>
+    <.form
+      for={@search_form}
+      id="account-search"
+      phx-submit="search_accounts"
+      class="mb-5 flex flex-wrap items-end gap-3"
+    >
+      <.input field={@search_form[:email]} type="search" label="Search by email" />
+      <.button type="submit">Search</.button>
+    </.form>
+    <p :if={@user_count == 0} class="py-4 text-sm text-muted-foreground">No matching accounts.</p>
     <div id="operator-users" phx-update="stream">
       <div
         :for={{dom_id, user} <- @streams.users}

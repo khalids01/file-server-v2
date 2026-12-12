@@ -3,7 +3,13 @@ defmodule AppWeb.OperatorLive do
   require Ash.Query
   on_mount {AppWeb.LiveUserAuth, :operator_required}
 
-  def mount(_, _, socket), do: {:ok, socket |> assign(offset: 0, pending_action: nil) |> load()}
+  def mount(_, _, socket) do
+    {:ok, socket |> assign(offset: 0, pending_action: nil, search: "") |> load()}
+  end
+
+  def handle_event("search_accounts", %{"email" => email}, socket) do
+    {:noreply, socket |> assign(search: String.trim(email), offset: 0) |> load()}
+  end
 
   def handle_event("request_action", %{"action" => action} = params, socket)
       when action in ["toggle_signup", "ban", "unban"] do
@@ -45,14 +51,21 @@ defmodule AppWeb.OperatorLive do
     do: {:noreply, socket |> update(:offset, &max(&1 - 50, 0)) |> load()}
 
   defp load(socket) do
-    page =
+    search = socket.assigns.search
+
+    query =
       App.Accounts.User
       |> Ash.Query.for_read(:admin_read, %{}, actor: socket.assigns.current_user)
       |> Ash.Query.sort(email: :asc)
-      |> Ash.read!(page: [limit: 50, offset: socket.assigns.offset])
+
+    query =
+      if search == "", do: query, else: Ash.Query.filter(query, contains(email, ^search))
+
+    page = Ash.read!(query, page: [limit: 50, offset: socket.assigns.offset])
 
     socket
     |> assign(
+      search_form: to_form(%{"email" => search}),
       signup_enabled: App.Platform.signup_enabled?(),
       more?: page.more?,
       user_count: length(page.results)
