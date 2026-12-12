@@ -78,3 +78,6 @@ config :swoosh, :api_client, false
 
 # Auxiliary Mix tasks can coexist with a running development server.
 config :live_debugger, auto_port: true
+
+# A separate loopback listener; metrics never share the public application routes.
+config :app, App.Monitoring.Exporter, enabled: true, port: 9568

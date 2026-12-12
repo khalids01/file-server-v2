@@ -63,5 +63,6 @@ Verified in this milestone: real local uploads, isolated native image generation
 ## Monitoring
 
 See [monitoring](monitoring.md) for the in-process metrics, development dashboard,
-plain-language interpretation and limits. Production history, alerts and external
-error tracking are not configured by instrumentation alone.
+plain-language interpretation and limits. The optional local three-panel dashboard saves history; production deployment and
+notification delivery require separate configuration. Full external error tracking
+is not configured.

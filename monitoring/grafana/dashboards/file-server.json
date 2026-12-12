@@ -1,0 +1,188 @@
+{
+  "id": null,
+  "uid": "file-server-simple",
+  "title": "File Server \u2014 Traffic, speed & errors",
+  "description": "Only three things to watch. Refreshes every 15s; five-minute rolling rates. Missing data is not a healthy zero: ensure Phoenix is running and allow one minute for the first samples. History is retained for 15 days. Alert states: http://localhost:9090/alerts (no email/chat delivery configured).",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "timezone": "browser",
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Traffic",
+      "description": "Requests per minute, averaged over five minutes. Excludes development dashboard and health probes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "file-server"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqpm",
+          "min": 0,
+          "noValue": "No data \u2014 check app / traffic",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(rate(file_server_http_requests_total[5m])) or vector(0)) * 60 and on() (max(up{job=\"file-server-v2\"}) == 1)",
+          "legendFormat": "Requests/min",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "file-server"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Response speed",
+      "description": "p95: 95% of responses complete within this time. Includes upload time; no requests means no percentile. This measures server time to response headers, not the complete transfer to a client.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "file-server"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 8,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "noValue": "No data \u2014 check app / traffic",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(file_server_http_duration_seconds_bucket[5m]))) * 1000 and on() (max(up{job=\"file-server-v2\"}) == 1)",
+          "legendFormat": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "file-server"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Errors",
+      "description": "HTTP 5xx, unhandled router exceptions and failed image processing per minute. Lines can overlap: do not add them together. 4xx client rejections are not server errors.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "file-server"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 16,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "No data \u2014 check app / traffic",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(rate(file_server_http_requests_total{status_class=\"5\"}[5m])) or vector(0)) * 60 and on() (max(up{job=\"file-server-v2\"}) == 1)",
+          "legendFormat": "Server errors/min",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "file-server"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(rate(file_server_http_exceptions_total[5m])) or vector(0)) * 60 and on() (max(up{job=\"file-server-v2\"}) == 1)",
+          "legendFormat": "Unhandled exceptions/min",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "file-server"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "(sum(rate(file_server_image_failures_total[5m])) or vector(0)) * 60 and on() (max(up{job=\"file-server-v2\"}) == 1)",
+          "legendFormat": "Image failures/min",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "file-server"
+          }
+        }
+      ]
+    }
+  ],
+  "tags": [
+    "file-server"
+  ],
+  "annotations": {
+    "list": []
+  }
+}

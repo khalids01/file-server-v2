@@ -195,7 +195,7 @@ mix ash.codegen --check
 node --test test/js/*_test.mjs
 ```
 
-Verified: **197 Elixir tests + 16 JavaScript tests**, warnings-as-errors app
+Verified: **201 Elixir tests + 16 JavaScript tests**, warnings-as-errors app
 compilation, assets and schema consistency. Coverage includes two-connection OTP
 consumption, failed mail revocation, TLS configuration, trusted/untrusted GitHub
 email linking, disabled routes, application ownership isolation, bans, key revocation and persisted
@@ -270,3 +270,7 @@ The Files dashboard now includes grid/list views, file details, current-page sel
 Applications now include a live **Usage & recovery** tab, with storage totals, processing/cleanup issues and queued recovery actions. Account and application summaries use server records. Operators: [monitoring, backup and restore guide](docs/operations.md). Sharing is deferred; no public links were added.
 
 Monitoring instrumentation and how to read its signals: [monitoring guide](docs/monitoring.md).
+
+Simple traffic/speed/error dashboard: run `bin/monitoring start`, then open
+http://localhost:3001/d/file-server-simple. Restart Phoenix once after adding the
+exporter. See [monitoring](docs/monitoring.md) for history, warning rules and limits.

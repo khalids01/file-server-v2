@@ -235,3 +235,12 @@ config :app,
     System.get_env("S3_ALLOWED_HOSTS", "")
     |> String.split(",", trim: true)
     |> Enum.map(&String.trim/1)
+
+# Opt-in outside development. The metrics listener always binds to IPv4 loopback.
+if config_env() != :test do
+  config :app, App.Monitoring.Exporter,
+    enabled:
+      System.get_env("METRICS_ENABLED", if(config_env() == :dev, do: "true", else: "false")) ==
+        "true",
+    port: String.to_integer(System.get_env("METRICS_PORT", "9568"))
+end

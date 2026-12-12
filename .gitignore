@@ -46,3 +46,6 @@ npm-debug.log
 
 # Operator backups must never be committed
 /backups/
+
+# Local monitoring administrator secret
+.monitoring.env

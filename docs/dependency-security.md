@@ -1,7 +1,40 @@
-# Dependency security review — updated 2026-12-05
+# Dependency security review — updated 2026-12-12
+
+
+## December 12 recheck
+
+The pre-push online Hex audit found ten new advisories in six locked packages,
+including critical OAuth account-resolution behavior in AshAuthentication and high
+memory-exhaustion risk in Phoenix socket decoding. Updated compatible releases:
+
+| Package | Previous | Updated |
+| --- | --- | --- |
+| ash | 3.39.1 | 3.41.0 |
+| ash_authentication | 4.15.2 | 4.15.4 |
+| phoenix | 1.8.17 | 1.8.18 |
+| phoenix_live_view | 1.2.15 | 1.2.16 |
+| hpax | 1.1.0 | 1.1.1 |
+| decimal | 3.2.0 | 3.2.1 |
+
+OSV records list fixes for the three Ash issues at 3.39.2/3.40.0/3.40.1,
+[authentication at 4.15.3](https://osv.dev/vulnerability/EEF-CVE-2026-142372),
+[Phoenix at 1.8.18](https://osv.dev/vulnerability/EEF-CVE-2026-121807),
+[LiveView at 1.2.16](https://osv.dev/vulnerability/EEF-CVE-2026-144442),
+HPAX at 1.1.1 and Decimal at 3.2.1. Direct dependency constraints now exclude the
+vulnerable Ash, authentication, Phoenix and LiveView versions. Supporting AshSql,
+Bandit, Plug, Spark and WebSock versions resolved within existing compatible ranges.
+No advisory ignores or weakened authorization were introduced. The patched lockfile
+passes `mix hex.audit` without retired or advisory packages. Verification also
+passed mix precommit (201 tests), 16 JavaScript tests, assets and the Ash codegen
+check. New Plug deprecation messages originate in multipart decoder integration;
+functionality remains covered by the upload/API tests. Restart running Phoenix
+processes after pulling so they load the patched modules.
+
+## December 5 baseline
+
 
 The Hex advisories reported on December 4 were checked against OSV/CNA records and
-the committed lockfile. Patched dependencies are now locked as follows:
+the committed lockfile. The December 5 baseline versions were:
 
 | Package | Previous | Updated |
 | --- | --- | --- |
@@ -23,7 +56,7 @@ were resolved within the application's existing major version ranges.
 
 ## Assent compatibility override
 
-AshAuthentication 4.15.2 still requires Assent below 0.3. The application explicitly
+AshAuthentication 4.15.4 still requires Assent below 0.3. The application explicitly
 overrides that constraint with Assent `~> 0.3.2`, which fixes
 [CVE-2026-117656](https://osv.dev/vulnerability/EEF-CVE-2026-117656).
 Assent 0.3 normalizes GitHub subjects to strings; its changes are documented in the
@@ -46,7 +79,8 @@ On December 5, removed `cloak` and the unused `ash_cloak` dependency entirely.
 directly. There is no CTR implementation or cipher fallback in the application.
 The vault is stateless and no longer starts a supervised Cloak process. No
 advisory ignores, dependency renaming or private forks were used. Both
-`mix deps.get` and the online `mix hex.audit` now pass without advisories.
+`mix deps.get` and the online `mix hex.audit` passed without advisories at that review.
+The latest recheck is recorded above.
 
 The adapter retains the exact existing envelope: the fixed `AES.GCM.V1` header,
 16-byte random IV, 16-byte authentication tag, ciphertext and `AES256GCM`

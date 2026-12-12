@@ -431,3 +431,61 @@ push made. mix precommit passed with 197 Elixir tests, including provider timeou
 redaction, missing database timing fields, image-state failures and failed queue
 collection without false zero counts. Disposable PostgreSQL was stopped afterward.
 No real S3 provider or actual application database was used.
+
+
+## Simple monitoring history and dashboard — 2026-12-05
+
+Committed the preceding instrumentation/source-format thumbnail milestone as
+`bddd310` with the configured khalids01 identity; not pushed.
+
+Added the optional local Prometheus/Grafana stack, a loopback-only Phoenix exporter
+and exactly three provisioned panels: Traffic, Response speed (p95), and Errors.
+Development export starts only with the Phoenix HTTP server, avoiding conflicts
+with auxiliary Mix tasks. Production export is opt-in. Dashboard and metrics
+ports bind to localhost; Grafana allows local read-only viewing and generates an
+ignored local admin secret. No application secrets/identifiers enter metric labels.
+History persists in separate named monitoring volumes (up to 15 days / 1 GiB
+historical blocks). Monitoring starts/stops independently of the app/database.
+Warning rules cover sustained slowness, repeated 5xx responses and unavailable
+metrics. They are visible in Prometheus; no email/chat delivery is configured.
+
+Verification: mix precommit (201 tests), Hex audit (no advisories), exporter privacy/
+unit conversion/counter tests, promtool configuration and five alert-rule scenarios,
+Grafana provisioning and datasource API queries passed. An isolated synthetic
+exporter and separate temporary Prometheus verified traffic/latency/error queries,
+history after restart and all three panels returning no data while offline.
+Synthetic samples never entered the main monitoring history. QA processes/files/
+container were removed and disposable PostgreSQL stopped. Local monitoring services
+remain running. Browser access host is unavailable, so visual QA is pending.
+
+The already-running user Phoenix process was left intact; restart it once for the
+new metrics listener. New simple-monitoring changes remain uncommitted; nothing
+was pushed or deployed to production. See docs/monitoring.md for daily usage.
+
+
+## Monitoring pre-push verification — 2026-12-12
+
+Rechecked the complete pending monitoring setup before the requested commit/push.
+The first functional run passed, but the online audit found ten new advisories,
+including critical AshAuthentication account resolution and high-severity Phoenix
+socket decoding. Updated compatible Ash/authentication/Phoenix/LiveView/HPAX/Decimal
+releases and tightened direct minimum constraints. The final online Hex audit is
+clean; see docs/dependency-security.md for versions and source records.
+
+Final verification: mix precommit (201 Elixir tests), 16 JavaScript tests, asset
+build, Ash codegen check, launcher shell syntax, Prometheus config validation and
+five promtool alert scenarios passed. An isolated full Phoenix instance used only
+the disposable test database; its real HTTP responses and synthetic error events
+fed separate temporary monitoring volumes. Verified all three Grafana panels and
+datasource API queries, exact historical sample retention across Prometheus restart,
+and no false healthy zeros after the test app stopped. First-run generated admin
+secret formatting and 0600 permissions also passed.
+
+All servers/containers started for this review are stopped. Temporary QA containers,
+volumes, scripts and credentials were removed; the disposable database was stopped.
+Existing normal monitoring volumes and unrelated processes were not changed. No
+real database, provider credentials or S3 data were used for automated tests.
+Browser visual QA remains unavailable. Upstream multipart-parser deprecation
+warnings remain with the newer Plug API; they did not fail behavior checks or the
+application warnings-as-errors compilation. The setup retains its documented limit:
+local warning states only, with no email/chat notification destination configured.

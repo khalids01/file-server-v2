@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd -- "$project_root"
+
+# This stack uses host networking to reach Phoenix's loopback-only metrics listener.
+[[ "$(uname -s)" == Linux ]] || { echo 'This local monitoring stack requires Linux host networking.' >&2; exit 1; }
+command -v docker >/dev/null || { echo 'Docker with Compose is required.' >&2; exit 1; }
+
+case "${1:-start}" in
+  start)
+    if [[ ! -f .monitoring.env ]]; then
+      umask 077
+      python3 - <<'PY'
+import os, secrets
+# Exclusive creation prevents overwriting an existing local administrator secret.
+with open('.monitoring.env', 'x') as f:
+    f.write('GRAFANA_ADMIN_PASSWORD=' + secrets.token_hex(24) + '\n')
+os.chmod('.monitoring.env', 0o600)
+PY
+    fi
+    docker compose --env-file .monitoring.env -f monitoring.compose.yaml up -d
+    echo 'Simple dashboard: http://localhost:3001/d/file-server-simple'
+    if ! curl --silent --fail --max-time 2 http://127.0.0.1:9568/metrics >/dev/null; then
+      echo 'No application metrics yet: restart Phoenix once with bin/dev to enable the new exporter.'
+    fi
+    echo 'Alert states: http://localhost:9090/alerts (no email/chat delivery configured).'
+    ;;
+  stop)
+    docker compose --env-file .monitoring.env -f monitoring.compose.yaml stop
+    ;;
+  status)
+    docker compose --env-file .monitoring.env -f monitoring.compose.yaml ps
+    ;;
+  *) echo 'Usage: bin/monitoring [start|stop|status]' >&2; exit 1 ;;
+esac

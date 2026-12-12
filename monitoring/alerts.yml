@@ -1,0 +1,27 @@
+groups:
+  - name: file-server-simple
+    rules:
+      - alert: FileServerSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(file_server_http_duration_seconds_bucket[5m]))) > 1 and on() sum(increase(file_server_http_requests_total[5m])) >= 20 and on() max(up{job="file-server-v2"}) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "File Server responses have been slow for five minutes"
+          description: "p95 exceeds one second with at least 20 requests in five minutes. Large uploads can legitimately be slower; inspect the workload before changing limits."
+      - alert: FileServerErrors
+        expr: sum(increase(file_server_http_requests_total{status_class="5"}[5m])) >= 5 and on() max(up{job="file-server-v2"}) == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "File Server is repeatedly returning server errors"
+          description: "At least five HTTP 5xx responses in the last five minutes, sustained for two minutes. Check request-ID logs."
+      - alert: FileServerUnavailable
+        expr: up{job="file-server-v2"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "File Server monitoring endpoint is unreachable"
+          description: "The application may be stopped, restarting or not running the metrics listener. This checks metrics reachability, not storage/DB readiness."

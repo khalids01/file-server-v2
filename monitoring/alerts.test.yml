@@ -1,0 +1,80 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'up{job="file-server-v2"}'
+        values: '1x20'
+      - series: 'file_server_http_requests_total{status_class="5"}'
+        values: '0+2x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: FileServerErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "File Server is repeatedly returning server errors"
+              description: "At least five HTTP 5xx responses in the last five minutes, sustained for two minutes. Check request-ID logs."
+  - interval: 1m
+    input_series:
+      - series: 'up{job="file-server-v2"}'
+        values: '1x20'
+      - series: 'file_server_http_requests_total{status_class="4"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: FileServerErrors
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'up{job="file-server-v2"}'
+        values: '1x20'
+      - series: 'file_server_http_requests_total{status_class="2"}'
+        values: '0+20x20'
+      - series: 'file_server_http_duration_seconds_bucket{le="1"}'
+        values: '0x20'
+      - series: 'file_server_http_duration_seconds_bucket{le="2.5"}'
+        values: '0+20x20'
+      - series: 'file_server_http_duration_seconds_bucket{le="+Inf"}'
+        values: '0+20x20'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: FileServerSlow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "File Server responses have been slow for five minutes"
+              description: "p95 exceeds one second with at least 20 requests in five minutes. Large uploads can legitimately be slower; inspect the workload before changing limits."
+  - interval: 1m
+    input_series:
+      - series: 'up{job="file-server-v2"}'
+        values: '1x20'
+      - series: 'file_server_http_requests_total{status_class="2"}'
+        values: '0+1x20'
+      - series: 'file_server_http_duration_seconds_bucket{le="1"}'
+        values: '0x20'
+      - series: 'file_server_http_duration_seconds_bucket{le="2.5"}'
+        values: '0+1x20'
+      - series: 'file_server_http_duration_seconds_bucket{le="+Inf"}'
+        values: '0+1x20'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: FileServerSlow
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'up{job="file-server-v2"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FileServerUnavailable
+        exp_alerts:
+          - exp_labels:
+              job: file-server-v2
+              severity: critical
+            exp_annotations:
+              summary: "File Server monitoring endpoint is unreachable"
+              description: "The application may be stopped, restarting or not running the metrics listener. This checks metrics reachability, not storage/DB readiness."

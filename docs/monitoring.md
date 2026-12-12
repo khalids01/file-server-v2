@@ -1,8 +1,65 @@
 # Monitoring: what v2 measures
 
-Step 1 adds measurements inside the application. It does **not** configure an
-external service, persist metric history, send alerts or prove capacity. There are
-no new dependencies or database migrations. Existing health endpoints are unchanged.
+The simple local setup shows **Traffic**, **Response speed**, and **Errors**, with
+saved history. The detailed Phoenix charts remain available for investigations.
+Nothing here proves capacity or sends email/chat notifications. Existing health
+endpoints are unchanged; no database migration is needed.
+
+## Simple dashboard: start here
+
+1. Restart Phoenix once with `bin/dev` (or `mix phx.server`) if it was already
+   running before the exporter was added. Development automatically serves metrics
+   on **127.0.0.1:9568**, only while the Phoenix server is running. Auxiliary Mix
+   tasks do not start this listener or compete for its port.
+2. Run `bin/monitoring start` from `v2/`.
+3. Open **http://localhost:3001/d/file-server-simple**. Allow about a minute for
+   initial samples, then use the application normally in another tab.
+
+No monitoring account or paid service is required. The Linux-only helper starts
+an independent Docker Compose project containing Prometheus (history) and Grafana
+(the three-panel screen). It does not start/stop PostgreSQL or Phoenix. Containers
+restart automatically with Docker unless stopped; `bin/monitoring stop` stops only
+these two services. `bin/monitoring status` shows their status. Stopping/restarting
+preserves history in named Docker volumes. It records up to 15 days of history,
+with a 1 GiB historical-block retention limit (head/WAL storage is additional).
+Do not use `down -v` unless you intentionally want to erase monitoring history.
+
+| Panel | Read it as |
+| --- | --- |
+| Traffic | Requests per minute, averaged over five minutes. Health probes and the dev dashboard are excluded. |
+| Response speed | Approximate histogram p95 in milliseconds: 95% of responses finish within this time. No requests means there is no percentile. Upload time is included. |
+| Errors | Server 5xx responses, unhandled router exceptions, and failed image processing per minute. Lines may overlap; do not add them together. Client 4xx rejections aren't counted as server errors. |
+
+The charts refresh every 15 seconds. All graphs suppress zero fallbacks when the
+scrape target is unreachable. Blank data can mean offline, startup warmup, or no
+requests for the latency percentile; it does **not** certify health. Metrics
+availability is not a database or S3 readiness test.
+
+**Warnings:** http://localhost:9090/alerts shows rule states for sustained p95 over
+one second (with at least 20 requests in five minutes), repeated server errors
+(at least five in five minutes, sustained for two minutes), and unreachable metrics
+(for one minute). These are conservative starting rules, not measured capacity
+limits. Slow uploads can be legitimate; tune rules after observing real workloads.
+There is **no email/chat notification receiver configured**. Alerts currently live
+in Prometheus; notification delivery needs a chosen destination in a later step.
+
+All three listeners (3001, 9090, 9568) bind to IPv4 localhost. Grafana permits local
+read-only viewing; administrative access requires the randomly generated password
+stored in ignored `.monitoring.env` (mode 0600). Keep that file alongside the
+persistent Grafana volume; do not commit or paste it. No telemetry leaves the host.
+Images are pinned by digest in `monitoring.compose.yaml` for reproducibility.
+
+## Production use
+
+Production metrics export is **off by default**. Set `METRICS_ENABLED=true` in the
+server's trusted deployment environment and restart the Phoenix server to opt in.
+`METRICS_PORT` defaults to 9568; the provided scrape configuration expects that
+port. Run the monitoring stack on the same Linux host. Metrics stay on a separate
+loopback listener and are never added to the public file API or browser routes.
+Keep monitoring on localhost and access a remote server with an SSH tunnel, e.g.
+`ssh -L 3001:127.0.0.1:3001 -L 9090:127.0.0.1:9090 your-server`.
+Production deployment, external uptime checks, notification delivery and capacity
+testing are separate work; this change has not deployed anything remotely.
 
 ## Where to look today
 
@@ -13,10 +70,10 @@ opening the page: without a history reporter the charts show live observations,
 not everything that happened before opening them. The development dashboard remains
 disabled in production; it has not been exposed publicly or added to the user UI.
 
-In production these telemetry events are ready for an exporter/reporting service in
-step 2. Until then, console logs and `/health/live` / `/health/ready` remain your
-operational tools. Nothing here sends email or push notifications. Run periodic
-external health checks once an independent uptime service is configured.
+The local Prometheus reporter deliberately exports only the simple HTTP and image
+failure signals. Detailed storage/queue/VM instrumentation remains in LiveDashboard.
+Console logs and `/health/live` / `/health/ready` remain operational tools. Run
+periodic external health checks once an independent uptime service is configured.
 
 ## How to read the signals
 
@@ -80,9 +137,10 @@ Metadata reads and readiness queries also contribute to database measurements.
 One upload may include image and S3 operations: filter by operation rather than
 summing these nested counters as independent user requests.
 
-Histograms have fixed millisecond buckets, ready for a compatible exporter to derive
-p95/p99 once step 2 stores observations. Percentiles, uptime notifications and durable
-error reports are **not configured** by this change.
+Detailed LiveDashboard histograms use milliseconds. The simple exporter uses
+Prometheus seconds with fixed buckets and Grafana converts p95 to milliseconds.
+Notifications, full exception/stacktrace retention and uptime monitoring outside
+this host are not configured.
 
 ## Data safety and remaining work
 
@@ -90,12 +148,22 @@ Custom metrics contain no user/application IDs, file IDs/names, object keys, buc
 names, provider URLs, request/query bodies, API keys, credentials, SQL, exception
 messages or job arguments. Labels have bounded cardinality; URLs are reduced to
 server-defined route templates. Existing framework telemetry remains internal;
-future exporters must deliberately whitelist safe attributes, not dump raw events.
+exporters deliberately whitelist safe attributes instead of dumping raw events.
 Console request IDs support current log correlation. Per-application log correlation,
-structured log retention, error tracking, monitoring access control, infrastructure
-metrics, external uptime checks and load/correctness testing remain follow-up work.
+structured log retention, full error tracking, infrastructure metrics, external
+uptime checks and load/correctness testing remain follow-up work.
 
 Implementation: `lib/app/monitoring.ex`, `lib/app_web/telemetry.ex`, storage/S3 service
 boundaries and successful image-state transitions. Tests cover real local I/O,
 HTTP authorization failures, sanitized provider failures/timeouts, database errors,
 image failures, queue zeros/ages and exception propagation without changing results.
+
+
+## Verification commands
+
+```bash
+MIX_ENV=test DB_HOST=localhost DB_PORT=5434 mix precommit
+docker run --rm --entrypoint /bin/promtool -v "$PWD/monitoring:/config:ro" -w /config \
+  prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 \
+  test rules alerts.test.yml
+```
