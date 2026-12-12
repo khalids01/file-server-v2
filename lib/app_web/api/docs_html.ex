@@ -3,12 +3,11 @@ defmodule AppWeb.DocsHTML do
 
   def index(assigns) do
     ~H"""
-    <main id="api-reference" data-spec-url={~p"/docs/openapi.yaml"}>
-      <div class="mx-auto max-w-2xl px-6 py-12">
-        <h1 class="mb-4 text-2xl font-semibold">File Server API</h1>
+    <main id="api-reference" data-spec-url={~p"/docs/openapi.yaml"} aria-label="File Server API">
+      <div id="api-reference-fallback" class="mx-auto max-w-2xl px-6 py-8">
         <p id="api-reference-status" role="status">Loading API reference…</p>
-        <.link href={~p"/docs/openapi.yaml"} class="mt-4 inline-block underline">
-          OpenAPI specification
+        <.link href={~p"/docs/agent-guide.md"} class="mt-3 inline-block underline">
+          Agent integration guide
         </.link>
       </div>
     </main>

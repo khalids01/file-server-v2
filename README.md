@@ -98,6 +98,8 @@ resolve by their stable provider ID. Provider access/refresh tokens are discarde
 Open `/docs` on your File Server instance for the Scalar API reference. The
 [OpenAPI specification](priv/openapi/file-server.yaml) is also served at
 `/docs/openapi.yaml`. Run the request examples from a trusted server or terminal.
+Use the [agent integration guide](priv/docs/agent-integration.md), also served at `/docs/agent-guide.md`, to build an
+application-scoped admin file manager and public file viewing.
 
 ## Dashboard and operator tools
 

@@ -6,8 +6,9 @@ ownership. The key cannot access another application's files, even for the same
 owner. Dashboard sessions cannot authenticate these routes.
 
 Send `Authorization: Bearer <key>` or `X-API-Key: <key>`, using one header only.
-Never put keys in URLs or frontend JavaScript. Browser Origin/Sec-Fetch-Site
-requests are rejected. Responses use `Cache-Control: private, no-store`.
+Keep integration keys on your backend. The same-origin Scalar tester at
+`/docs` accepts a scoped key and saves it in the browser. Requests from other
+sites are rejected. Responses use `Cache-Control: private, no-store`.
 
 | Method | Route | Scope | Result |
 | --- | --- | --- | --- |

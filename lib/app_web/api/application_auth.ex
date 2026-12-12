@@ -11,12 +11,12 @@ defmodule AppWeb.ApplicationAuth do
       |> put_resp_header("x-content-type-options", "nosniff")
 
     cond do
-      get_req_header(conn, "origin") != [] or get_req_header(conn, "sec-fetch-site") != [] ->
+      not allowed_request?(conn) ->
         ApiError.send(
           conn,
           403,
           "SERVER_CREDENTIAL_REQUIRED",
-          "Application keys are server-side credentials."
+          "Use a trusted server or the same-origin File Server docs."
         )
 
       not App.Accounts.RateLimit.allow_api_ip?(to_string(:inet.ntoa(conn.remote_ip))) ->
@@ -57,6 +57,24 @@ defmodule AppWeb.ApplicationAuth do
               "Invalid, expired, or revoked application key."
             )
         end
+    end
+  end
+
+  defp allowed_request?(conn) do
+    origins = get_req_header(conn, "origin")
+
+    case {get_req_header(conn, "sec-fetch-site"), origins} do
+      {[], []} ->
+        true
+
+      {["same-origin"], origins} ->
+        origin = conn |> request_url() |> URI.parse()
+
+        get_req_header(conn, "x-file-server-docs") == ["scalar"] and
+          (origins == [] or origins == [URI.to_string(%{origin | path: nil, query: nil})])
+
+      _ ->
+        false
     end
   end
 

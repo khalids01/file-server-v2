@@ -6,6 +6,8 @@ defmodule AppWeb.Router do
 
   get "/health/live", AppWeb.HealthController, :live
   get "/health/ready", AppWeb.HealthController, :ready
+  get "/docs/openapi.yaml", AppWeb.DocsController, :openapi
+  get "/docs/agent-guide.md", AppWeb.DocsController, :agent_guide
 
   pipeline :browser do
     plug :accepts, ["html"]
@@ -134,7 +136,6 @@ defmodule AppWeb.Router do
 
     get "/", PageController, :home
     get "/docs", DocsController, :index
-    get "/docs/openapi.yaml", DocsController, :openapi
 
     get "/files/:id/preview", FileController, :preview
     get "/files/:id/variants/:name", FileController, :variant

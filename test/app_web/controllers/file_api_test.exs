@@ -146,6 +146,25 @@ defmodule AppWeb.FileApiTest do
     |> get("/api/v2/files")
     |> json_response(403)
 
+    authorized(read)
+    |> put_req_header("sec-fetch-site", "same-origin")
+    |> put_req_header("x-file-server-docs", "scalar")
+    |> get("/api/v2/files")
+    |> json_response(200)
+
+    authorized(read)
+    |> put_req_header("origin", "https://example.com")
+    |> put_req_header("sec-fetch-site", "same-origin")
+    |> put_req_header("x-file-server-docs", "scalar")
+    |> get("/api/v2/files")
+    |> json_response(403)
+
+    build_conn()
+    |> put_req_header("sec-fetch-site", "same-origin")
+    |> put_req_header("x-file-server-docs", "scalar")
+    |> get("/api/v2/files")
+    |> json_response(401)
+
     build_conn() |> get("/api/v2/files?api_key=#{token}") |> json_response(401)
 
     assert build_conn()

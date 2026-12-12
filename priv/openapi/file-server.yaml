@@ -2,9 +2,16 @@ openapi: 3.0.3
 info:
   title: File Server API
   version: 2.0.0
-  description: Use an application key from your backend to manage private files. Browser requests are
-    rejected. For public viewing, have your application explicitly publish selected files through its
-    own backend. The reference includes request examples for server-side use.
+  description: |
+    **[Open the agent integration guide →](/docs/agent-guide.md)**
+
+    Build an application admin file manager and publish selected files for public viewing.
+
+    Manage private files with an application key. To explore an operation, open
+    **Test Request** and enter a scoped key in Authentication. Scalar saves the
+    key in this browser on this site. Clear it from Authentication when using a
+    shared browser.
+
 servers:
 - url: /api/v2
 security:
