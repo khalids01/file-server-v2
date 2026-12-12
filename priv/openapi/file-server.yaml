@@ -1,0 +1,651 @@
+openapi: 3.0.3
+info:
+  title: File Server API
+  version: 2.0.0
+  description: Use an application key from your backend to manage private files. Browser requests are
+    rejected. For public viewing, have your application explicitly publish selected files through its
+    own backend. The reference includes request examples for server-side use.
+servers:
+- url: /api/v2
+security:
+- ApplicationBearer: []
+- ApplicationKey: []
+paths:
+  /application:
+    get:
+      operationId: getApplication
+      summary: Verify application credentials
+      tags:
+      - Application
+      description: '
+
+
+        Required permission: `files:read`.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - storage_ready
+                properties:
+                  data:
+                    type: object
+                    required:
+                    - id
+                    - name
+                    - scopes
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      name:
+                        type: string
+                      scopes:
+                        type: array
+                        items:
+                          type: string
+                  storage_ready:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+  /application/usage:
+    get:
+      operationId: getApplicationUsage
+      summary: Read application storage usage
+      tags:
+      - Application
+      description: 'Usage for the authenticated application. This operation accepts no query parameters.
+
+
+        Required permission: `files:read`.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: object
+                    required:
+                    - applicationId
+                    - files
+                    - originalBytes
+                    - previewBytes
+                    - reservedBytes
+                    - imagePending
+                    - imageFailed
+                    - cleanupPending
+                    - pendingUploads
+                    properties:
+                      applicationId:
+                        type: string
+                        format: uuid
+                      files:
+                        type: integer
+                        minimum: 0
+                      originalBytes:
+                        type: integer
+                        minimum: 0
+                      previewBytes:
+                        type: integer
+                        minimum: 0
+                      reservedBytes:
+                        type: integer
+                        minimum: 0
+                      imagePending:
+                        type: integer
+                        minimum: 0
+                      imageFailed:
+                        type: integer
+                        minimum: 0
+                      cleanupPending:
+                        type: integer
+                        minimum: 0
+                      pendingUploads:
+                        type: integer
+                        minimum: 0
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /files:
+    get:
+      operationId: listFiles
+      summary: List files
+      tags:
+      - Files
+      description: 'Files are ordered newest first. Pagination totals can change while files are added
+        or deleted.
+
+
+        Required permission: `files:read`.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                - pagination
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/File'
+                  pagination:
+                    type: object
+                    required:
+                    - page
+                    - limit
+                    - total
+                    - pages
+                    - hasNext
+                    - hasPrev
+                    properties:
+                      page:
+                        type: integer
+                        minimum: 0
+                      limit:
+                        type: integer
+                        minimum: 0
+                      total:
+                        type: integer
+                        minimum: 0
+                      pages:
+                        type: integer
+                        minimum: 0
+                      hasNext:
+                        type: boolean
+                      hasPrev:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '429':
+          $ref: '#/components/responses/Error429'
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Literal filename search, up to 200 bytes.
+      - name: tags[]
+        in: query
+        required: false
+        schema:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+          maxItems: 20
+        description: Repeat for each tag. Matches all supplied tags case-insensitively.
+    post:
+      operationId: uploadFile
+      summary: Upload a file
+      tags:
+      - Files
+      description: 'Send one non-empty file. The server applies its upload size and storage quota limits.
+
+
+        Required permission: `files:write`.'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/File'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              additionalProperties: false
+              properties:
+                file:
+                  type: string
+                  format: binary
+                tags:
+                  type: string
+                  description: JSON array encoded as a string.
+                  example: '["report","finance"]'
+  /files/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      operationId: getFile
+      summary: Read file metadata
+      tags:
+      - Files
+      description: '
+
+
+        Required permission: `files:read`.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/File'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+    patch:
+      operationId: updateFile
+      summary: Replace file tags
+      tags:
+      - Files
+      description: 'Send the full list of tags, or an empty array to clear them. The stored file content
+        stays the same.
+
+
+        Required permission: `files:write`.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    $ref: '#/components/schemas/File'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '415':
+          $ref: '#/components/responses/Error415'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - tags
+              properties:
+                tags:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 64
+                  maxItems: 20
+              additionalProperties: false
+    delete:
+      operationId: deleteFile
+      summary: Permanently delete a file
+      tags:
+      - Files
+      description: 'Deletes the file without an undo operation.
+
+
+        Required permission: `files:delete`.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - data
+                properties:
+                  data:
+                    type: object
+                    required:
+                    - id
+                    - deleted
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      deleted:
+                        type: boolean
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /files/{id}/content:
+    get:
+      operationId: downloadFile
+      summary: Download the original file
+      tags:
+      - Files
+      description: 'Returns a private attachment.
+
+
+        Required permission: `files:read`.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+  /files/{id}/variants/{name}:
+    get:
+      operationId: getImageVariant
+      summary: Read an image preview
+      tags:
+      - Files
+      description: 'Returns a ready image variant. Use the metadata to find available variants.
+
+
+        Required permission: `files:read`.'
+      responses:
+        '200':
+          description: Success
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - thumbnail
+          - display_webp
+          - display_jpeg
+components:
+  securitySchemes:
+    ApplicationBearer:
+      type: http
+      scheme: bearer
+    ApplicationKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  schemas:
+    File:
+      type: object
+      required:
+      - id
+      - applicationId
+      - filename
+      - contentType
+      - sizeBytes
+      - tags
+      - createdAt
+      - urls
+      - processingState
+      - processingError
+      - variants
+      properties:
+        id:
+          type: string
+          format: uuid
+        applicationId:
+          type: string
+          format: uuid
+        filename:
+          type: string
+        contentType:
+          type: string
+        sizeBytes:
+          type: integer
+          minimum: 0
+        tags:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+          maxItems: 20
+        createdAt:
+          type: string
+          format: date-time
+        urls:
+          type: object
+          required:
+          - content
+          properties:
+            content:
+              type: string
+        processingState:
+          type: string
+        processingError:
+          type: string
+          nullable: true
+        variants:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImageVariant'
+    ImageVariant:
+      type: object
+      required:
+      - name
+      - width
+      - height
+      - contentType
+      - sizeBytes
+      - url
+      properties:
+        name:
+          type: string
+          enum:
+          - thumbnail
+          - display_webp
+          - display_jpeg
+        width:
+          type: integer
+          minimum: 0
+        height:
+          type: integer
+          minimum: 0
+        contentType:
+          type: string
+        sizeBytes:
+          type: integer
+          minimum: 0
+        url:
+          type: string
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+  responses:
+    Error400:
+      description: Invalid input
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error401:
+      description: Invalid, expired, or revoked application key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error403:
+      description: Missing scope or browser request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error404:
+      description: File not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error413:
+      description: Upload, body, or quota limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error415:
+      description: Unsupported request content type
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error429:
+      description: Rate limited
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            example: 60
+    Error503:
+      description: Storage or usage unavailable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

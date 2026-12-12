@@ -93,6 +93,12 @@ An unverified claim cannot register/link an account, and a different GitHub subj
 cannot silently replace an already linked provider identity. Returning GitHub users
 resolve by their stable provider ID. Provider access/refresh tokens are discarded.
 
+## File Server API
+
+Open `/docs` on your File Server instance for the Scalar API reference. The
+[OpenAPI specification](priv/openapi/file-server.yaml) is also served at
+`/docs/openapi.yaml`. Run the request examples from a trusted server or terminal.
+
 ## Dashboard and operator tools
 
 - `/dashboard`: application and API-key overview.

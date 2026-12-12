@@ -133,6 +133,8 @@ defmodule AppWeb.Router do
     pipe_through :browser
 
     get "/", PageController, :home
+    get "/docs", DocsController, :index
+    get "/docs/openapi.yaml", DocsController, :openapi
 
     get "/files/:id/preview", FileController, :preview
     get "/files/:id/variants/:name", FileController, :variant
