@@ -147,8 +147,7 @@ defmodule AppWeb.Router do
 
     auth_routes AuthController, App.Accounts.User, path: "/auth"
 
-    sign_out_route AuthController, "/sign-out",
-      overrides: [AppWeb.AuthOverrides, AshAuthentication.Phoenix.Overrides.Default]
+    delete "/sign-out", AuthController, :sign_out
 
     get "/sign-in", SessionController, :new
     get "/register", SessionController, :register

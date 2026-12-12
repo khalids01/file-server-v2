@@ -50,12 +50,14 @@ defmodule AppWeb.UI.UserMenu do
         >
           <.icon name="hero-shield-check" />Admin
         </.link>
-        <.link
-          href="/sign-out"
-          class="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent focus-visible:bg-accent"
-        >
-          <.icon name="hero-arrow-right-start-on-rectangle" />Sign out
-        </.link>
+        <.form for={%{}} action="/sign-out" method="delete">
+          <button
+            type="submit"
+            class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent"
+          >
+            <.icon name="hero-arrow-right-start-on-rectangle" />Sign out
+          </button>
+        </.form>
       </div>
     </details>
     """

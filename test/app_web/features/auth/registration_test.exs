@@ -41,7 +41,11 @@ defmodule AppWeb.RegistrationTest do
     {:ok, view, _} = live(recycle(conn), "/dashboard")
     assert has_element?(view, "#user-menu-button span", "K")
     assert has_element?(view, "#user-menu a[href='/dashboard/profile']")
-    assert has_element?(view, "#user-menu a[href='/sign-out']")
+    assert has_element?(view, "#user-menu form[method='post'][action='/sign-out'] button")
+
+    signed_out = conn |> recycle() |> post("/sign-out", %{_method: "delete"})
+    assert redirected_to(signed_out) == "/"
+    assert {:error, {:redirect, %{to: "/sign-in"}}} = live(recycle(signed_out), "/dashboard")
   end
 
   test "signup through an existing email does not overwrite the profile", %{conn: conn} do
