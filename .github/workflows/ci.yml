@@ -57,4 +57,9 @@ jobs:
             -e SECRET_KEY_BASE="$(openssl rand -hex 64)" -e TOKEN_SIGNING_SECRET="$(openssl rand -hex 32)" \
             -e STORAGE_ENCRYPTION_KEY="$(openssl rand -base64 32)" -e EMAIL=ci@example.test -e EMAIL_PASSWORD=fixture \
             file-server-v2:ci sh -ec 'env -u PHX_SERVER mix ecto.migrate && exec mix phx.server'
-          curl --fail --retry 30 --retry-connrefused --retry-delay 2 http://127.0.0.1:4000/health/ready
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail --max-time 3 http://127.0.0.1:4000/health/ready; then exit 0; fi
+            sleep 2
+          done
+          docker logs --tail=100 ci-app
+          exit 1
