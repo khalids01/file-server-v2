@@ -27,7 +27,7 @@ async function provision() {
     if (!listing?.ok) throw new Error('Could not list monitors');
     for (const monitor of desired) {
       if (monitors.has(monitor.name)) continue;
-      const result = await call('add', {active: true, interval: 60, retryInterval: 30, maxretries: 2, timeout: 15, accepted_statuscodes: ['200-299'], notificationIDList: {}, method: 'GET', maxredirects: 0, ...monitor});
+      const result = await call('add', {active: true, interval: 60, retryInterval: 30, maxretries: 2, timeout: 15, accepted_statuscodes: ['200-299'], notificationIDList: {}, conditions: [], kafkaProducerBrokers: [], kafkaProducerSaslOptions: {}, rabbitmqNodes: [], method: 'GET', maxredirects: 0, ...monitor});
       if (!result?.ok) throw new Error(`Could not add ${monitor.name}: ${result?.msg || 'unknown error'}`);
     }
     console.log('Uptime Kuma administrator and four monitoring checks configured');
