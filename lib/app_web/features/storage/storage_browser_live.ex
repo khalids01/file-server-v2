@@ -20,6 +20,7 @@ defmodule AppWeb.StorageBrowserLive do
        object_search: "",
        object_sort: "name",
        show_storage: false,
+       rotating_storage: nil,
        storage_error: nil,
        storage_form: to_form(%{}, as: :storage),
        refresh_pending: nil,
@@ -82,10 +83,40 @@ defmodule AppWeb.StorageBrowserLive do
      )}
   end
 
+  def handle_event("rotate_storage", %{"id" => id}, socket) do
+    drive =
+      Enum.find(socket.assigns.drives, &(&1.id == id and &1.type == :s3 and !&1.server_managed?))
+
+    {:noreply, assign(socket, rotating_storage: drive, storage_error: nil)}
+  end
+
+  def handle_event("save_rotation", %{"storage" => attrs}, socket) do
+    case socket.assigns.rotating_storage do
+      %{id: id} ->
+        case App.Storage.rotate_connection_credentials(socket.assigns.current_user, id, attrs) do
+          {:ok, _} ->
+            {:noreply,
+             socket
+             |> assign(rotating_storage: nil, storage_error: nil)
+             |> put_flash(:info, "Storage credentials rotated")}
+
+          {:error, message} ->
+            {:noreply, assign(socket, storage_error: message)}
+        end
+
+      nil ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("close_rotation", _, socket),
+    do: {:noreply, assign(socket, rotating_storage: nil, storage_error: nil)}
+
   def handle_event(event, _, socket) when event in ["close_storage", "close_dialog"] do
     {:noreply,
      assign(socket,
        show_storage: false,
+       rotating_storage: nil,
        image_preview: nil,
        storage_error: nil,
        storage_form: to_form(%{}, as: :storage)

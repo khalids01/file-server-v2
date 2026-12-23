@@ -1,13 +1,13 @@
 const reference = document.getElementById("api-reference")
 
 if (reference) {
-  import("https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.0/esm.js")
+  import("/scalar/1.88.0/standalone.esm.js")
     .then(({createApiReference}) => createApiReference(reference, {
       url: reference.dataset.specUrl,
       theme: "kepler",
       documentDownloadType: "none",
       showDeveloperTools: "never",
-      persistAuth: true,
+      persistAuth: false,
       telemetry: false,
       agent: {disabled: true},
       customFetch(input, init) {

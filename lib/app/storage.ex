@@ -264,6 +264,71 @@ defmodule App.Storage do
     end
   end
 
+  def update_metadata(actor, app_id, file_id, attrs) do
+    with {:ok, _app} <- Ash.get(App.Applications.Application, app_id, actor: actor),
+         {:ok, attrs} <- validate_metadata(attrs) do
+      FileLock.with_lock(file_id, fn ->
+        with {:ok, %StoredFile{status: "ready", delete_requested_at: nil} = file} <-
+               fetch_scoped_file(actor, file_id, app_id) do
+          file
+          |> Ash.Changeset.for_update(:update_metadata, attrs, actor: actor)
+          |> internal_update()
+        else
+          _ -> {:error, :not_found}
+        end
+      end)
+    end
+  rescue
+    _ -> {:error, :unavailable}
+  end
+
+  defp validate_metadata(attrs) do
+    name = attrs["filename"]
+    tags = attrs["tags"]
+
+    with true <-
+           map_size(attrs) in 1..2 and Enum.all?(Map.keys(attrs), &(&1 in ["filename", "tags"])),
+         true <-
+           is_nil(name) or
+             (is_binary(name) and name == filename(name) and String.trim(name) != ""),
+         {:ok, validated} <-
+           if(Map.has_key?(attrs, "tags"), do: validate_tags(tags), else: {:ok, nil}) do
+      values =
+        if Map.has_key?(attrs, "filename") and is_binary(name), do: %{filename: name}, else: %{}
+
+      values = if Map.has_key?(attrs, "tags"), do: Map.put(values, :tags, validated), else: values
+      if map_size(values) > 0, do: {:ok, values}, else: {:error, :invalid_metadata}
+    else
+      _ -> {:error, :invalid_metadata}
+    end
+  end
+
+  def trash(actor, app_id, file_id), do: change_trash(actor, app_id, file_id, "ready", "trashed")
+
+  def restore(actor, app_id, file_id),
+    do: change_trash(actor, app_id, file_id, "trashed", "ready")
+
+  defp change_trash(actor, app_id, file_id, from, to) do
+    FileLock.with_lock(file_id, fn ->
+      with {:ok, %StoredFile{status: ^from, delete_requested_at: nil} = file} <-
+             fetch_scoped_file(actor, file_id, app_id) do
+        attrs = %{status: to, trashed_at: if(to == "trashed", do: DateTime.utc_now(), else: nil)}
+
+        file
+        |> Ash.Changeset.for_update(:internal_update, attrs, actor: actor)
+        |> internal_update()
+      else
+        _ -> {:error, :not_found}
+      end
+    end)
+  rescue
+    _ -> {:error, :not_found}
+  end
+
+  def purge_expired_trash(file, expiration) do
+    with :ok <- request_delete(file, expiration), do: cleanup_delete(file.id)
+  end
+
   # ---- tags update ----
   def update_tags(actor, app_id, file_id, tags),
     do: change_tags(actor, app_id, file_id, :replace, tags)
@@ -425,6 +490,73 @@ defmodule App.Storage do
     end
   end
 
+  def rotate_connection_credentials(actor, id, attrs) do
+    with {:ok, %Connection{} = connection} <- Ash.get(Connection, id, actor: actor),
+         false <- Connection.server_managed?(connection),
+         true <-
+           Enum.all?(["access_key_id", "secret_access_key"], fn k ->
+             is_binary(attrs[k]) and byte_size(attrs[k]) in 1..2048
+           end),
+         {:ok, encrypted} <-
+           App.Vault.encrypt(
+             Jason.encode!(Map.take(attrs, ["access_key_id", "secret_access_key"]))
+           ),
+         candidate = %{connection | credentials: encrypted},
+         :ok <- verify_rotated_connection(actor, candidate) do
+      connection
+      |> Ash.Changeset.for_update(:rotate_credentials, %{credentials: encrypted}, actor: actor)
+      |> internal_update()
+    else
+      _ ->
+        {:error,
+         "Replacement credentials could not be verified. Existing credentials are unchanged."}
+    end
+  rescue
+    _ -> {:error, "Unable to rotate storage credentials."}
+  end
+
+  defp verify_rotated_connection(actor, connection) do
+    sample =
+      StoredFile
+      |> Ash.Query.filter(connection_id == ^connection.id and status == "ready")
+      |> Ash.Query.limit(1)
+      |> Ash.read!(actor: actor)
+
+    read_check =
+      Enum.reduce_while(sample, :ok, fn file, :ok ->
+        case S3.request(connection, :head, file.object_key) do
+          :ok -> {:cont, :ok}
+          error -> {:halt, error}
+        end
+      end)
+
+    key = actor.id <> "/rotation-check-" <> Ecto.UUID.generate()
+
+    with :ok <- read_check,
+         :ok <- S3.request(connection, :put, key, body: "storage-check"),
+         :ok <- S3.request(connection, :head, key) do
+      S3.request(connection, :delete, key)
+    else
+      _ ->
+        _ = S3.request(connection, :delete, key)
+        {:error, :unavailable}
+    end
+  end
+
+  def storage_ready?(actor, %{id: id, storage_connection_id: nil}) do
+    test_connection(actor, id, nil) == :ok
+  end
+
+  def storage_ready?(actor, %{storage_connection_id: id}) do
+    with {:ok, %Connection{} = connection} <- Ash.get(Connection, id, actor: actor) do
+      S3.request(connection, :head, nil, receive_timeout: 5_000) == :ok
+    else
+      _ -> false
+    end
+  rescue
+    _ -> false
+  end
+
   def test_connection(actor, app_id, nil) do
     with {:ok, _} <- Ash.get(App.Applications.Application, app_id, actor: actor) do
       key = actor.id <> "/" <> app_id <> "/" <> Ecto.UUID.generate()
@@ -475,11 +607,65 @@ defmodule App.Storage do
     end)
   end
 
+  def idempotent_upload(actor, app_id, path, filename, content_type, tags, key, opts \\ []) do
+    key_hash = :crypto.hash(:sha256, key) |> Base.encode16(case: :lower)
+
+    {digest, _} =
+      Enum.reduce(File.stream!(path, 65_536), {:crypto.hash_init(:sha256), 0}, fn chunk,
+                                                                                  {digest, size} ->
+        {:crypto.hash_update(digest, chunk), size + byte_size(chunk)}
+      end)
+
+    request_hash =
+      :crypto.hash(
+        :sha256,
+        :erlang.term_to_binary({:crypto.hash_final(digest), filename, content_type, tags})
+      )
+      |> Base.encode16(case: :lower)
+
+    <<lock_id::binary-size(16), _::binary>> =
+      :crypto.hash(:sha256, "upload-request:" <> app_id <> key_hash)
+
+    FileLock.with_lock(Ecto.UUID.load!(lock_id), fn ->
+      with {:ok, _application} <- Ash.get(App.Applications.Application, app_id, actor: actor) do
+        case Repo.query!(
+               "SELECT request_hash, file_id FROM file_upload_requests WHERE application_id = $1 AND key_hash = $2",
+               [dump(app_id), key_hash]
+             ).rows do
+          [] ->
+            upload(
+              actor,
+              app_id,
+              path,
+              filename,
+              content_type,
+              Keyword.merge(opts,
+                tags: tags,
+                idempotency: %{key_hash: key_hash, request_hash: request_hash}
+              )
+            )
+
+          [[^request_hash, id]] ->
+            case Ash.get(StoredFile, Ecto.UUID.load!(id), actor: actor, load: [:variants]) do
+              {:ok, %StoredFile{status: "ready"} = file} -> {:ok, file}
+              _ -> {:error, :idempotency_pending}
+            end
+
+          [_] ->
+            {:error, :idempotency_conflict}
+        end
+      end
+    end)
+  rescue
+    _ -> {:error, :unavailable}
+  end
+
   defp monitored_upload(actor, app_id, path, filename, content_type, opts) do
     limit = max_file_size()
 
     with :ok <- validate_optional_tags(Keyword.get(opts, :tags)),
          {:ok, app} <- Ash.get(App.Applications.Application, app_id, actor: actor),
+         {:ok, app} <- upload_destination(actor, app, opts),
          {:ok, %{type: :regular, size: size}} when size > 0 and size <= limit <- File.stat(path) do
       store = fn source, stored_size ->
         with {:ok, file, conn} <-
@@ -490,13 +676,16 @@ defmodule App.Storage do
                  filename(filename),
                  content_type || "application/octet-stream",
                  stored_size,
-                 validated_tags(Keyword.get(opts, :tags))
+                 validated_tags(Keyword.get(opts, :tags)),
+                 Keyword.get(opts, :idempotency)
                ) do
           perform_upload_io(file, conn, source, stored_size)
         end
       end
 
-      optimize_primary(path, filename, content_type, size, store)
+      if Keyword.get(opts, :preserve_bytes),
+        do: store.(path, size),
+        else: optimize_primary(path, filename, content_type, size, store)
     else
       {:ok, %{size: size}} when size > limit -> {:error, :too_large}
       {:ok, %{size: 0}} -> {:error, :invalid}
@@ -505,6 +694,18 @@ defmodule App.Storage do
     end
   rescue
     _ -> {:error, :unavailable}
+  end
+
+  defp upload_destination(actor, app, opts) do
+    if Keyword.has_key?(opts, :destination) do
+      destination = Keyword.get(opts, :destination)
+
+      if valid_connection?(actor, app.id, destination),
+        do: {:ok, %{app | storage_connection_id: destination}},
+        else: {:error, :unavailable}
+    else
+      {:ok, app}
+    end
   end
 
   defp optimize_primary(path, filename, content_type, size, store) do
@@ -543,7 +744,16 @@ defmodule App.Storage do
     end
   end
 
-  defp reserve_and_create_pending(actor, app, _path, filename, content_type, size, tags) do
+  defp reserve_and_create_pending(
+         actor,
+         app,
+         _path,
+         filename,
+         content_type,
+         size,
+         tags,
+         idempotency
+       ) do
     file_id = Ecto.UUID.generate()
     object_key = actor.id <> "/" <> app.id <> "/" <> file_id
     op_id = Ecto.UUID.generate()
@@ -590,6 +800,13 @@ defmodule App.Storage do
           {:ok, f} -> f
           _ -> Repo.rollback(:create_failed)
         end
+
+      if idempotency do
+        Repo.query!(
+          "INSERT INTO file_upload_requests (application_id, key_hash, request_hash, file_id, created_at) VALUES ($1, $2, $3, $4, now())",
+          [dump(app.id), idempotency.key_hash, idempotency.request_hash, dump(file.id)]
+        )
+      end
 
       # Schedule recovery atomically before any I/O.
       case enqueue_cleanup_tx(file.id, 1, "reconcile_stale", schedule_in: @stale_pending_seconds) do
@@ -729,6 +946,16 @@ defmodule App.Storage do
   end
 
   # ---- download ----
+  def preview_source(actor, id) do
+    with {:ok, %StoredFile{status: "ready"} = file} <- Ash.get(StoredFile, id, actor: actor) do
+      {:ok, file, load_connection(file.connection_id)}
+    else
+      _ -> {:error, :not_found}
+    end
+  rescue
+    _ -> {:error, :unavailable}
+  end
+
   def download(actor, id) do
     App.Monitoring.measure(:download, fn -> monitored_download(actor, id) end)
   end
@@ -819,7 +1046,7 @@ defmodule App.Storage do
     _ -> {:error, :not_found}
   end
 
-  defp request_delete(file) do
+  defp request_delete(file, expiration \\ nil) do
     with_lock(file.id, fn ->
       transaction(fn ->
         locked = Repo.get(StoredFile, file.id)
@@ -828,11 +1055,17 @@ defmodule App.Storage do
           is_nil(locked) ->
             Repo.rollback(:not_found)
 
+          expiration &&
+              (locked.status != "trashed" or is_nil(locked.trashed_at) or
+                 DateTime.compare(locked.trashed_at, expiration) != :lt) ->
+            Repo.rollback(:not_found)
+
           not is_nil(locked.delete_requested_at) ->
             {:ok, locked}
 
           locked.status not in [
             "ready",
+            "trashed",
             "failed",
             "pending",
             "processing",

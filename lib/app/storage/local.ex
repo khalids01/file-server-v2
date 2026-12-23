@@ -1,5 +1,21 @@
 defmodule App.Storage.Local do
   @moduledoc "Private local storage rooted in an operator-configured directory, never a user path."
+  def prepare_root! do
+    root = Application.fetch_env!(:app, :local_storage_path)
+    probe = Path.join(root, ".write-check-" <> Ecto.UUID.generate())
+
+    with :ok <- File.mkdir_p(root),
+         :ok <- root_directory(root, false),
+         :ok <- File.chmod(root, 0o700),
+         :ok <- File.write(probe, "", [:exclusive]),
+         :ok <- File.rm(probe) do
+      :ok
+    else
+      {:error, reason} ->
+        raise "Cannot prepare LOCAL_STORAGE_PATH #{inspect(root)}: #{inspect(reason)}"
+    end
+  end
+
   def path(key, create? \\ false) do
     root = Application.fetch_env!(:app, :local_storage_path) |> Path.expand()
     parts = String.split(key, "/")

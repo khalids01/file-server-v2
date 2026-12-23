@@ -49,3 +49,7 @@ npm-debug.log
 
 # Local monitoring administrator secret
 .monitoring.env
+
+/priv/static/scalar/
+
+__pycache__/

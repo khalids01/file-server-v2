@@ -46,7 +46,12 @@
               else: ~p"/dashboard/applications"
           }
           variant="outline"
-        >{if drive.type == :local, do: "Storage settings", else: "Use in applications"}</.button>
+        >{if drive.type == :local, do: "Storage settings", else: "Use in applications"}</.button><.button
+          :if={drive.type == :s3 and !drive.server_managed?}
+          variant="outline"
+          phx-click="rotate_storage"
+          phx-value-id={drive.id}
+        >Rotate credentials</.button>
       </div>
     </.card>
   </div>
@@ -463,6 +468,31 @@
         )}</span></span>
       </button>
     </div>
+  </.dialog>
+  <.dialog
+    :if={@rotating_storage}
+    id="storage-rotation-dialog"
+    title="Rotate S3 credentials"
+  >
+    <.form
+      for={to_form(%{}, as: :storage)}
+      id="rotate-storage-credentials"
+      phx-submit="save_rotation"
+      class="space-y-4"
+    >
+      <p class="text-sm text-muted-foreground">
+        Replace credentials for {@rotating_storage.name}. Keep the old provider key active until the new key is verified.
+      </p>
+      <p :if={@storage_error} class="text-sm text-destructive" role="alert">{@storage_error}</p>
+      <.input name="storage[access_key_id]" label="New access key ID" required />
+      <.input
+        name="storage[secret_access_key]"
+        label="New secret access key"
+        type="password"
+        required
+      />
+      <.button>Verify and rotate</.button>
+    </.form>
   </.dialog>
   <.dialog
     :if={@show_storage}

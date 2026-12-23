@@ -87,6 +87,29 @@ defmodule AppWeb.FileApiController do
          else: (_ -> not_found(conn))
   end
 
+  def update(conn, %{"id" => id, "filename" => _} = params) do
+    auth = conn.assigns.application_auth
+
+    case Storage.update_metadata(auth.user, auth.application.id, id, Map.drop(params, ["id"])) do
+      {:ok, file} ->
+        json(conn, %{data: serialize(file)})
+
+      {:error, :invalid_metadata} ->
+        ApiError.send(
+          conn,
+          400,
+          "INVALID_METADATA",
+          "Provide a valid filename and optional tags."
+        )
+
+      {:error, :not_found} ->
+        not_found(conn)
+
+      _ ->
+        storage_unavailable(conn)
+    end
+  end
+
   def update(conn, %{"id" => id} = params) do
     case {Map.keys(params) |> Enum.reject(&(&1 == "id")) |> Enum.sort(), params["tags"]} do
       {["tags"], tags} when is_list(tags) ->
@@ -111,8 +134,87 @@ defmodule AppWeb.FileApiController do
     end
   end
 
+  def transfer(conn, %{"id" => id}) do
+    auth = conn.assigns.application_auth
+
+    with {:ok, body, conn} <- read_body(conn, length: 4096),
+         {:ok, %{"mode" => mode} = attrs} when mode in ["copy", "move"] and map_size(attrs) == 1 <-
+           Jason.decode(body) do
+      if mode == "move" and "files:delete" not in auth.key.scopes do
+        ApiError.send(conn, 403, "INSUFFICIENT_SCOPE", "A move also requires files:delete.")
+      else
+        case Storage.Transfer.enqueue(
+               auth.user,
+               auth.application.id,
+               id,
+               auth.application.id,
+               mode
+             ) do
+          {:ok, transfer_id} ->
+            conn
+            |> put_status(202)
+            |> json(%{data: %{id: transfer_id, status: "queued", mode: mode}})
+
+          {:error, :not_found} ->
+            not_found(conn)
+
+          _ ->
+            storage_unavailable(conn)
+        end
+      end
+    else
+      _ -> ApiError.send(conn, 400, "INVALID_TRANSFER", "Provide a mode of copy or move.")
+    end
+  end
+
+  def trash(conn, %{"id" => id}) do
+    auth = conn.assigns.application_auth
+
+    case Storage.trash(auth.user, auth.application.id, id) do
+      {:ok, file} -> json(conn, %{data: serialize(file)})
+      _ -> not_found(conn)
+    end
+  end
+
+  def restore(conn, %{"id" => id}) do
+    auth = conn.assigns.application_auth
+
+    case Storage.restore(auth.user, auth.application.id, id) do
+      {:ok, file} -> json(conn, %{data: serialize(file)})
+      _ -> not_found(conn)
+    end
+  end
+
+  def list_trash(conn, params) do
+    auth = conn.assigns.application_auth
+
+    with true <- Enum.all?(Map.keys(params), &(&1 in ["page", "limit"])),
+         {:ok, page} <- integer(params["page"], 1, 100_000),
+         {:ok, limit} <- integer(params["limit"], 20, 100) do
+      query =
+        StoredFile
+        |> Ash.Query.filter(application_id == ^auth.application.id and status == "trashed")
+
+      total = Ash.count!(query, actor: auth.user)
+
+      files =
+        query
+        |> Ash.Query.sort(trashed_at: :desc, id: :desc)
+        |> Ash.Query.offset((page - 1) * limit)
+        |> Ash.Query.limit(limit)
+        |> Ash.read!(actor: auth.user)
+
+      json(conn, %{
+        data: Enum.map(files, &serialize/1),
+        pagination: %{page: page, limit: limit, total: total, pages: ceil(total / limit)}
+      })
+    else
+      _ -> ApiError.send(conn, 400, "INVALID_QUERY", "Use page >= 1 and limit 1-100.")
+    end
+  end
+
   def delete(conn, %{"id" => id}) do
-    with {:ok, file} <- scoped_file(conn, id) do
+    with {:ok, file} <- scoped_file(conn, id, true) do
       case Storage.delete(conn.assigns.application_auth.user, file.id) do
         :ok ->
           json(conn, %{data: %{id: file.id, deleted: true}})
@@ -143,6 +245,7 @@ defmodule AppWeb.FileApiController do
 
   def variant(conn, %{"id" => id, "name" => name}) do
     with {:ok, file} <- scoped_file(conn, id),
+         true <- Enum.any?(file.variants || [], &(&1.name == name and &1.status == "ready")),
          {:ok, download} <-
            Storage.download_variant(conn.assigns.application_auth.user, file.id, name) do
       try do
@@ -158,7 +261,20 @@ defmodule AppWeb.FileApiController do
         if download.temporary?, do: File.rm(download.path)
       end
     else
-      _ -> not_found(conn)
+      {:error, :not_found} -> not_found(conn)
+      false -> not_found(conn)
+      _ -> storage_unavailable(conn)
+    end
+  end
+
+  def preview(conn, %{"id" => id}) do
+    with {:ok, file} <- scoped_file(conn, id),
+         {:ok, response} <-
+           AppWeb.MediaPreview.serve(conn, conn.assigns.application_auth.user, file.id) do
+      response
+    else
+      {:error, :not_found} -> not_found(conn)
+      _ -> storage_unavailable(conn)
     end
   end
 
@@ -177,7 +293,9 @@ defmodule AppWeb.FileApiController do
         if download.temporary?, do: File.rm(download.path)
       end
     else
-      _ -> not_found(conn)
+      {:error, :not_found} -> not_found(conn)
+      false -> not_found(conn)
+      _ -> storage_unavailable(conn)
     end
   end
 
@@ -197,19 +315,67 @@ defmodule AppWeb.FileApiController do
         else
           auth = conn.assigns.application_auth
 
-          case Storage.upload(
-                 auth.user,
-                 auth.application.id,
-                 upload.path,
-                 upload.filename,
-                 upload.content_type,
-                 tags: tags
-               ) do
+          result =
+            case get_req_header(conn, "idempotency-key") do
+              [] ->
+                Storage.upload(
+                  auth.user,
+                  auth.application.id,
+                  upload.path,
+                  upload.filename,
+                  upload.content_type,
+                  tags: tags
+                )
+
+              [key] when byte_size(key) in 1..128 ->
+                if String.match?(key, ~r/\A[!-~]+\z/),
+                  do:
+                    Storage.idempotent_upload(
+                      auth.user,
+                      auth.application.id,
+                      upload.path,
+                      upload.filename,
+                      upload.content_type,
+                      tags,
+                      key
+                    ),
+                  else: {:error, :invalid_idempotency_key}
+
+              _ ->
+                {:error, :invalid_idempotency_key}
+            end
+
+          case result do
             {:ok, file} ->
               conn |> put_status(201) |> json(%{data: serialize(file)})
 
             {:error, {:invalid_tags, message}} ->
               ApiError.send(conn, 400, "INVALID_TAGS", message)
+
+            {:error, :invalid_idempotency_key} ->
+              ApiError.send(
+                conn,
+                400,
+                "INVALID_IDEMPOTENCY_KEY",
+                "Use one Idempotency-Key of 1–128 printable ASCII characters."
+              )
+
+            {:error, :idempotency_conflict} ->
+              ApiError.send(
+                conn,
+                409,
+                "IDEMPOTENCY_CONFLICT",
+                "This key was used for a different upload."
+              )
+
+            {:error, :idempotency_pending} ->
+              conn
+              |> put_resp_header("retry-after", "60")
+              |> ApiError.send(
+                409,
+                "IDEMPOTENCY_PENDING",
+                "The earlier upload is pending or no longer available. Check its status before starting a new upload."
+              )
 
             {:error, :quota_exceeded} ->
               ApiError.send(
@@ -234,12 +400,14 @@ defmodule AppWeb.FileApiController do
     end
   end
 
-  defp scoped_file(conn, id) do
+  defp scoped_file(conn, id, include_trash \\ false) do
     auth = conn.assigns.application_auth
 
     case Ash.get(StoredFile, id, actor: auth.user, load: [:variants]) do
       {:ok, %StoredFile{application_id: app_id} = file} when app_id == auth.application.id ->
-        {:ok, file}
+        if file.status == "trashed" and not include_trash,
+          do: {:error, :not_found},
+          else: {:ok, file}
 
       _ ->
         {:error, :not_found}
@@ -251,6 +419,9 @@ defmodule AppWeb.FileApiController do
     _ ->
       {:error, :not_found}
   end
+
+  defp storage_unavailable(conn),
+    do: ApiError.send(conn, 503, "STORAGE_UNAVAILABLE", "Stored file is temporarily unavailable.")
 
   defp not_found(conn), do: ApiError.send(conn, 404, "FILE_NOT_FOUND", "File not found.")
 
@@ -277,6 +448,7 @@ defmodule AppWeb.FileApiController do
       filename: file.filename,
       contentType: file.content_type,
       sizeBytes: file.size,
+      trashedAt: file.trashed_at && DateTime.to_iso8601(file.trashed_at),
       processingState: file.processing_state,
       processingError: file.processing_error,
       variants: serialize_variants(file),

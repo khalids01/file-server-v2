@@ -7,7 +7,7 @@ owner. Dashboard sessions cannot authenticate these routes.
 
 Send `Authorization: Bearer <key>` or `X-API-Key: <key>`, using one header only.
 Keep integration keys on your backend. The same-origin Scalar tester at
-`/docs` accepts a scoped key and saves it in the browser. Requests from other
+`/docs` accepts a scoped key for the current session only. Requests from other
 sites are rejected. Responses use `Cache-Control: private, no-store`.
 
 | Method | Route | Scope | Result |
@@ -18,6 +18,7 @@ sites are rejected. Responses use `Cache-Control: private, no-store`.
 | GET | `/api/v2/files/:id` | `files:read` | File metadata |
 | PATCH | `/api/v2/files/:id` | `files:write` | Replace file tags |
 | GET | `/api/v2/files/:id/content` | `files:read` | Private attachment download |
+| GET | `/api/v2/files/:id/preview` | `files:read` | Private inline image or playable media |
 | DELETE | `/api/v2/files/:id` | `files:delete` | Permanent file/object deletion |
 
 ## Try it
@@ -121,6 +122,12 @@ S3 content is privately proxied through a bounded temporary file. Content type i
 metadata is supplied by the upload client and is not a guarantee of file contents.
 Storage keys, credentials and server paths are never included in metadata.
 
+Use `/preview` for inline playback. It verifies recognized file signatures,
+returns the image or media type with `nosniff`, and supports single byte ranges
+(`206` or `416`). Unsupported previews return `415`; use `/content` to download.
+Playback depends on browser codec support. S3 originals still pass through a
+bounded temporary file on File Server.
+
 Delete returns `{"data":{"id":"file-uuid","deleted":true}}`. Storage failures
 keep metadata available for retry. There is no trash or undo for API deletion.
 
@@ -151,7 +158,28 @@ tags milestone is API/dashboard-only and does not claim v1 SDK tag compatibility
 
 ## Private image variants
 
-Metadata includes `processingState`, `processingError` and ready `variants` (`name`, `width`, `height`, `contentType`, `sizeBytes`, `url`). `GET /api/v2/files/:id/variants/:name` requires `files:read` on the same application and returns inline WebP/JPEG with private, no-store caching. Supported names are `thumbnail`, `display_webp`, `display_jpeg`. Original downloads remain unchanged. Uploads over the shared account quota return 413 `QUOTA_EXCEEDED`; failed physical deletions return 503 and retain accounting for durable cleanup. See [storage/image limits](storage-reliability-images.md).
+File metadata includes `processingState`, `processingError`, and a `variants`
+array containing only ready variants. Each entry provides `name`, actual
+`width` and `height`, `contentType`, `sizeBytes`, and an origin-relative `url`
+starting with `/api/v2/`. Image generation runs asynchronously. Refresh file
+metadata when processing is pending and use the variants returned for that file.
+
+| Variant | Format | Maximum dimension |
+| --- | --- | --- |
+| `thumbnail` | WebP | 128 px |
+| `thumbnail_original` | Primary image format | 128 px |
+| `display_webp` | WebP | 1280 px |
+| `display` | Primary image format | 1280 px |
+
+Variants are never upscaled. Older files that have a ready
+`display_jpeg` can still serve it. Fetch a ready variant through
+`GET /api/v2/files/:id/variants/:name` with a `files:read` key for the same
+application. Responses are inline WebP, JPEG, or PNG with private, no-store
+caching. Use the file's `urls.content` for an attachment download.
+
+Uploads over the shared account quota return 413 `QUOTA_EXCEEDED`. Failed
+physical deletions return 503 and retain accounting for durable cleanup.
+See [storage and image limits](storage-reliability-images.md).
 
 ## Application usage
 
@@ -166,3 +194,15 @@ use **Test current storage**. Creating a connection from Storage does not change
 any application’s upload destination. Existing files keep
 their original destination. The connection test writes and removes its own tiny
 object; use dedicated provider resources for staging verification.
+
+## Reliable uploads and credential rotation
+
+The optional `Idempotency-Key` header (1–128 printable ASCII characters) is scoped to the application and retained for seven days. Retry the same file, filename, content type and tags using the same key. A successful retry returns the same file ID. A changed request returns `409 IDEMPOTENCY_CONFLICT`; an unfinished or deleted result returns `409 IDEMPOTENCY_PENDING`.
+
+For resumable uploads, create a session with `POST /api/v2/uploads` and JSON `{"filename":"video.mp4","size":123456,"contentType":"video/mp4"}`. Read its `data.offset`, append binary chunks of at most 8 MiB with `PATCH /api/v2/uploads/{id}` and `Upload-Offset`, then call `POST /api/v2/uploads/{id}/complete`. GET the session after interruption or a `409 OFFSET_CONFLICT` and resume from the returned offset. All session operations require `files:write`, including cancellation with DELETE. Sessions expire after 24 hours; the final file is subject to the normal file size and storage quota limits.
+
+API keys can have lifetimes of 7, 30, 90, 180 or 365 days. The application response includes `data.keyExpiresAt`. Use the dashboard's Rotate action, install the replacement in the consuming backend, verify its application ID and scope, then revoke the old key. `storage_ready` checks the local destination or S3 bucket accessibility (S3 HEAD requires bucket-level access); a false value is operational failure even if key authentication succeeds.
+
+`PATCH /api/v2/files/{id}` accepts `filename` and/or `tags`. Rename preserves the file ID and bytes. `POST /api/v2/files/{id}/trash` requires delete scope and retains the object/quota; list trash with `GET /api/v2/files/trash` and restore with `POST /api/v2/files/{id}/restore` using write scope. Permanent DELETE is still available. Trash expires after the configured retention interval (30 days by default). Download failures for existing authorized files return `503 STORAGE_UNAVAILABLE`; missing or inaccessible files return 404.
+
+Queue `POST /api/v2/files/{id}/transfer` with `{"mode":"copy"}` or `{"mode":"move"}`. It returns 202 and a transfer ID; poll `/api/v2/application/transfers`. Same-application transfers use the current storage destination and produce a new file ID; moves require write and delete scopes and remove the source only after the copy is verified. The owner dashboard additionally supports transfers between owned applications. Update consuming references to a new file ID before relying on a moved file. `/api/v2/application/activity` lists file events, with `page` and `limit` (maximum 100). API key events are available in the owner dashboard.

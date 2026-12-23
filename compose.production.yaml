@@ -1,0 +1,35 @@
+name: file-server-production
+
+services:
+  file-server:
+    build: .
+    init: true
+    restart: unless-stopped
+    mem_limit: ${FILE_SERVER_MEMORY_LIMIT:-1g}
+    cpus: ${FILE_SERVER_CPUS:-2}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4000/health/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    env_file: ${FILE_SERVER_ENV_FILE:-.env.production}
+    environment:
+      PORT: "4000"
+      PHX_BIND_IP: 0.0.0.0
+      LOCAL_STORAGE_PATH: /data/files
+      PHX_SERVER: "true"
+    ports:
+      - "127.0.0.1:${FILE_SERVER_HOST_PORT:-4000}:4000"
+    volumes:
+      - "${FILE_SERVER_STORAGE_SOURCE:-file_storage}:/data/files"
+    networks:
+      - app_backend
+
+volumes:
+  file_storage:
+
+networks:
+  app_backend:
+    external: true
+    name: ${FILE_SERVER_BACKEND_NETWORK:-app-backend}

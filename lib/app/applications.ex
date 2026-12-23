@@ -12,7 +12,8 @@ defmodule App.Applications do
   def applications(actor),
     do: Application |> Ash.Query.sort(created_at: :desc) |> Ash.read!(actor: actor)
 
-  def issue_key!(actor, application_id, name, scopes) do
+  def issue_key!(actor, application_id, name, scopes, duration_days \\ 30)
+      when duration_days in [7, 30, 90, 180, 365] do
     Ash.get!(Application, application_id, actor: actor)
     raw = "sv2_" <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
 
@@ -24,7 +25,8 @@ defmodule App.Applications do
           application_id: application_id,
           scopes: scopes,
           key_hash: hash(raw),
-          fingerprint: String.slice(raw, -6, 6)
+          fingerprint: String.slice(raw, -6, 6),
+          expires_at: DateTime.add(DateTime.utc_now(), duration_days, :day)
         },
         action: :issue,
         actor: actor

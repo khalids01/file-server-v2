@@ -17,7 +17,7 @@ defmodule App.Applications.ApplicationKey do
 
     create :issue do
       primary? true
-      accept [:name, :application_id, :scopes, :key_hash, :fingerprint]
+      accept [:name, :application_id, :scopes, :key_hash, :fingerprint, :expires_at]
       change relate_actor(:user)
 
       change fn changeset, context ->

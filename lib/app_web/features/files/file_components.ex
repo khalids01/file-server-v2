@@ -3,6 +3,7 @@ defmodule AppWeb.FileComponents do
   use Phoenix.Component
   import AppWeb.UI.Button
   import AppWeb.UI.Icon
+  alias AppWeb.MediaPreview
 
   attr :file, :map, required: true
   attr :view, :string, default: "list"
@@ -49,9 +50,12 @@ defmodule AppWeb.FileComponents do
       >
         <.icon
           name={
-            if String.starts_with?(@file.content_type, "image/"),
-              do: "hero-photo",
-              else: "hero-document"
+            case MediaPreview.kind(@file) do
+              :image -> "hero-photo"
+              :video -> "hero-film"
+              :audio -> "hero-musical-note"
+              _ -> "hero-document"
+            end
           }
           class="size-8 text-muted-foreground"
         />
@@ -66,7 +70,13 @@ defmodule AppWeb.FileComponents do
   def file_gallery(assigns) do
     versions = file_versions(assigns.file)
     active = Enum.find(versions, &(&1.name == assigns.selected)) || List.first(versions)
-    assigns = assign(assigns, versions: versions, active: active)
+
+    assigns =
+      assign(assigns,
+        versions: versions,
+        active: active,
+        media_kind: MediaPreview.kind(assigns.file)
+      )
 
     ~H"""
     <div :if={@active} id="file-image-gallery" class="mb-5 space-y-4">
@@ -117,24 +127,46 @@ defmodule AppWeb.FileComponents do
         </button>
       </div>
     </div>
-    <div :if={!@active} class="mb-5 flex h-32 items-center justify-center rounded-lg bg-muted">
+    <div :if={@media_kind in [:video, :audio]} id="file-playback" class="mb-5 space-y-2">
+      <video
+        :if={@media_kind == :video}
+        src={"/files/#{@file.id}/preview"}
+        controls
+        playsinline
+        preload="metadata"
+        class="max-h-[45dvh] w-full rounded-lg bg-black"
+        aria-label={@file.filename}
+      />
+      <audio
+        :if={@media_kind == :audio}
+        src={"/files/#{@file.id}/preview"}
+        controls
+        preload="metadata"
+        class="w-full"
+        aria-label={@file.filename}
+      />
+      <p class="text-xs text-muted-foreground">
+        If your browser cannot play this file, download the original.
+      </p>
+    </div>
+    <div
+      :if={!@active && @media_kind not in [:video, :audio]}
+      class="mb-5 flex h-32 items-center justify-center rounded-lg bg-muted"
+    >
       <.icon name="hero-document" class="size-12 text-muted-foreground" />
     </div>
     """
   end
 
   def file_versions(file) do
-    image? =
-      file.content_type in ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"]
-
-    if image? do
+    if MediaPreview.kind(file) == :image do
       original = %{
         name: "original",
         label: "Primary",
         size: file.size,
         width: file.width,
         height: file.height,
-        preview?: file.size <= 10 * 1024 * 1024,
+        preview?: MediaPreview.image_previewable?(file.size),
         url: "/files/#{file.id}/preview",
         download: "/files/#{file.id}/download"
       }

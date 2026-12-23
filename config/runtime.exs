@@ -140,16 +140,22 @@ if config_env() == :prod do
 
   host = System.get_env("PHX_HOST") || "example.com"
 
+  bind_ip =
+    case :inet.parse_address(String.to_charlist(System.get_env("PHX_BIND_IP", "::"))) do
+      {:ok, address} -> address
+      {:error, _} -> raise "PHX_BIND_IP must be an IPv4 or IPv6 address"
+    end
+
   config :app, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
+
+  config :app,
+         :trusted_proxy_networks,
+         AppWeb.TrustedProxy.parse_networks(System.get_env("TRUSTED_PROXY_CIDRS", ""))
 
   config :app, AppWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
     http: [
-      # Enable IPv6 and bind on all interfaces.
-      # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
-      # See the documentation on https://bandit.hexdocs.pm/Bandit.html#t:options/0
-      # for details about using IPv6 vs IPv4 and loopback vs public addresses.
-      ip: {0, 0, 0, 0, 0, 0, 0, 0}
+      ip: bind_ip
     ],
     secret_key_base: secret_key_base
 
@@ -206,6 +212,12 @@ end
 # Local paths and custom S3 hosts are operator configuration, never browser-provided paths.
 config :app,
   local_storage_path: Path.expand(System.get_env("LOCAL_STORAGE_PATH", "storage")),
+  verify_local_storage_at_startup: environment == :prod,
+  trash_retention_days:
+    (case Integer.parse(System.get_env("TRASH_RETENTION_DAYS", "30")) do
+       {n, ""} when n in 1..365 -> n
+       _ -> raise "TRASH_RETENTION_DAYS must be an integer from 1 to 365"
+     end),
   max_file_size:
     (case Integer.parse(System.get_env("MAX_FILE_SIZE_MB", "50")) do
        {n, ""} when n in 1..1024 -> n * 1024 * 1024

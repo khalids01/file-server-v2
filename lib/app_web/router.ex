@@ -95,12 +95,24 @@ defmodule AppWeb.Router do
     pipe_through :application_api
     get "/files", FileApiController, :index
     post "/files", FileApiController, :create
+    get "/files/trash", FileApiController, :list_trash
+    post "/files/:id/trash", FileApiController, :trash
+    post "/files/:id/transfer", FileApiController, :transfer
+    post "/files/:id/restore", FileApiController, :restore
     get "/files/:id/variants/:name", FileApiController, :variant
     get "/files/:id/content", FileApiController, :content
+    get "/files/:id/preview", FileApiController, :preview
     get "/files/:id", FileApiController, :show
     patch "/files/:id", FileApiController, :update
     delete "/files/:id", FileApiController, :delete
+    post "/uploads", ResumableUploadController, :create
+    get "/uploads/:id", ResumableUploadController, :show
+    patch "/uploads/:id", ResumableUploadController, :append
+    post "/uploads/:id/complete", ResumableUploadController, :complete
+    delete "/uploads/:id", ResumableUploadController, :cancel
     get "/application/usage", ApplicationApiController, :usage
+    get "/application/activity", ApplicationApiController, :activity
+    get "/application/transfers", ApplicationApiController, :transfers
     get "/application", ApplicationApiController, :show
   end
 

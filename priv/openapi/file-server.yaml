@@ -2,16 +2,18 @@ openapi: 3.0.3
 info:
   title: File Server API
   version: 2.0.0
-  description: |
-    **[Open the agent integration guide →](/docs/agent-guide.md)**
+  description: '**[Open the agent integration guide →](/docs/agent-guide.md)**
+
 
     Build an application admin file manager and publish selected files for public viewing.
 
-    Manage private files with an application key. To explore an operation, open
-    **Test Request** and enter a scoped key in Authentication. Scalar saves the
-    key in this browser on this site. Clear it from Authentication when using a
-    shared browser.
 
+    Manage private files with an application key. To explore an operation, open
+
+    **Test Request** and enter a scoped key in Authentication. Authentication is held only for the current
+    API reference session.
+
+    '
 servers:
 - url: /api/v2
 security:
@@ -55,7 +57,18 @@ paths:
                         type: array
                         items:
                           type: string
+                      keyExpiresAt:
+                        type: string
+                        format: date-time
                   storage_ready:
+                    type: boolean
+                    description: Current storage destination readiness. S3 uses a bounded bucket HEAD
+                      check.
+                  api_version:
+                    type: string
+                    enum:
+                    - v2
+                  sdk_v1_compatible:
                     type: boolean
         '401':
           $ref: '#/components/responses/Error401'
@@ -262,6 +275,8 @@ paths:
           $ref: '#/components/responses/Error429'
         '503':
           $ref: '#/components/responses/Error503'
+        '409':
+          $ref: '#/components/responses/Error409'
       requestBody:
         required: true
         content:
@@ -279,6 +294,13 @@ paths:
                   type: string
                   description: JSON array encoded as a string.
                   example: '["report","finance"]'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        schema:
+          type: string
+          maxLength: 128
+        description: Stable retry key scoped to the application for seven days.
   /files/{id}:
     parameters:
     - name: id
@@ -318,14 +340,11 @@ paths:
           $ref: '#/components/responses/Error429'
     patch:
       operationId: updateFile
-      summary: Replace file tags
+      summary: Rename file or replace tags
       tags:
       - Files
-      description: 'Send the full list of tags, or an empty array to clear them. The stored file content
-        stays the same.
-
-
-        Required permission: `files:write`.'
+      description: 'Provide filename, tags, or both. Stored bytes and file ID remain stable. Required
+        permission: files:write.'
       responses:
         '200':
           description: Success
@@ -360,8 +379,6 @@ paths:
           application/json:
             schema:
               type: object
-              required:
-              - tags
               properties:
                 tags:
                   type: array
@@ -370,7 +387,12 @@ paths:
                     minLength: 1
                     maxLength: 64
                   maxItems: 20
+                filename:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
               additionalProperties: false
+              minProperties: 1
     delete:
       operationId: deleteFile
       summary: Permanently delete a file
@@ -446,25 +468,81 @@ paths:
         schema:
           type: string
           format: uuid
+  /files/{id}/preview:
+    get:
+      operationId: previewFile
+      summary: Preview an image or play media
+      tags:
+      - Files
+      description: Returns a private inline preview for recognized media. Requires files:read.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Range
+        in: header
+        schema:
+          type: string
+          example: bytes=0-1023
+      responses:
+        '200':
+          description: Inline image, audio, or video using its detected content type.
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+            audio/*:
+              schema:
+                type: string
+                format: binary
+            video/*:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Partial media response with the Content-Range header.
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '415':
+          description: Unsupported or unrecognized media.
+        '416':
+          description: Requested byte range is outside the file.
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
   /files/{id}/variants/{name}:
     get:
       operationId: getImageVariant
       summary: Read an image preview
       tags:
       - Files
-      description: 'Returns a ready image variant. Use the metadata to find available variants.
+      description: 'Returns a ready image variant. Use the file metadata to find the ready variants available
+        for this upload.
 
 
         Required permission: `files:read`.'
       responses:
         '200':
-          description: Success
+          description: Inline image with private, no-store caching
           content:
             image/webp:
               schema:
                 type: string
                 format: binary
             image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
               schema:
                 type: string
                 format: binary
@@ -489,11 +567,446 @@ paths:
         in: path
         required: true
         schema:
-          type: string
-          enum:
-          - thumbnail
-          - display_webp
-          - display_jpeg
+          $ref: '#/components/schemas/ImageVariantName'
+  /files/trash:
+    get:
+      operationId: listTrash
+      summary: List recoverable files
+      description: 'Required permission: `files:read`.'
+      tags:
+      - Files
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: &id001
+                      $ref: '#/components/schemas/File'
+                required:
+                - data
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters: &id005
+      - name: page
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100000
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+  /files/{id}/trash:
+    parameters:
+    - &id002
+      name: id
+      in: path
+      required: true
+      schema: &id003
+        type: string
+        format: uuid
+    post:
+      operationId: trashFile
+      summary: Trash file
+      description: 'Required permission: `files:delete`.'
+      tags:
+      - Files
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: *id001
+                required:
+                - data
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /files/{id}/restore:
+    parameters:
+    - *id002
+    post:
+      operationId: restoreFile
+      summary: Restore file
+      description: 'Required permission: `files:write`.'
+      tags:
+      - Files
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: *id001
+                required:
+                - data
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /files/{id}/transfer:
+    parameters:
+    - *id002
+    post:
+      operationId: queueFileTransfer
+      summary: Queue copy or move to current storage
+      description: 'Required permission: `files:write`. Moves additionally require files:delete and return
+        a new file ID after verification.'
+      tags:
+      - Files
+      responses:
+        '202':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id: *id003
+                      status: &id004
+                        type: string
+                      mode: *id004
+                required:
+                - data
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum:
+                  - copy
+                  - move
+              required:
+              - mode
+  /application/transfers:
+    get:
+      operationId: listTransfers
+      summary: List same-application transfers
+      description: 'Required permission: `files:read`.'
+      tags:
+      - Application
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: *id003
+                        mode: *id004
+                        status: *id004
+                        fileId:
+                          type: string
+                          format: uuid
+                          nullable: true
+                        createdAt:
+                          type: string
+                          format: date-time
+                required:
+                - data
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /application/activity:
+    get:
+      operationId: listActivity
+      summary: List file activity
+      description: 'Required permission: `files:read`.'
+      tags:
+      - Application
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        resourceId: *id003
+                        resourceType: *id004
+                        action: *id004
+                        createdAt:
+                          type: string
+                          format: date-time
+                required:
+                - data
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters: *id005
+  /uploads:
+    post:
+      operationId: createUpload
+      summary: Start resumable upload
+      description: 'Required permission: `files:write`.'
+      tags:
+      - Uploads
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: &id006
+                    $ref: '#/components/schemas/UploadSession'
+                required:
+                - data
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filename: *id004
+                size: &id007
+                  type: integer
+                  minimum: 0
+                contentType: *id004
+                tags:
+                  type: array
+                  items: *id004
+              required:
+              - filename
+              - size
+  /uploads/{id}:
+    parameters:
+    - *id002
+    get:
+      operationId: getUpload
+      summary: Get current offset
+      description: 'Required permission: `files:write`.'
+      tags:
+      - Uploads
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: *id006
+                required:
+                - data
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+    patch:
+      operationId: appendUpload
+      summary: Append up to 8 MiB
+      description: 'Required permission: `files:write`.'
+      tags:
+      - Uploads
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: *id006
+                required:
+                - data
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+      parameters:
+      - name: Upload-Offset
+        in: header
+        required: true
+        schema: *id007
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+    delete:
+      operationId: cancelUpload
+      summary: Cancel incomplete upload
+      description: 'Required permission: `files:write`.'
+      tags:
+      - Uploads
+      responses:
+        '204':
+          description: Success
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /uploads/{id}/complete:
+    parameters:
+    - *id002
+    post:
+      operationId: completeUpload
+      summary: Finalize staged upload
+      description: 'Required permission: `files:write`.'
+      tags:
+      - Uploads
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      fileId: *id003
+                      url: *id004
+                required:
+                - data
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '413':
+          $ref: '#/components/responses/Error413'
+        '429':
+          $ref: '#/components/responses/Error429'
+        '503':
+          $ref: '#/components/responses/Error503'
 components:
   securitySchemes:
     ApplicationBearer:
@@ -555,9 +1068,24 @@ components:
           type: string
           nullable: true
         variants:
+          description: Ready variants for this file. May be empty while processing runs.
           type: array
           items:
             $ref: '#/components/schemas/ImageVariant'
+        trashedAt:
+          type: string
+          format: date-time
+          nullable: true
+    ImageVariantName:
+      type: string
+      description: New uploads generate thumbnail, thumbnail_original, display_webp, and display. Legacy
+        display_jpeg is available for files that already have it.
+      enum:
+      - thumbnail
+      - thumbnail_original
+      - display_webp
+      - display
+      - display_jpeg
     ImageVariant:
       type: object
       required:
@@ -569,11 +1097,7 @@ components:
       - url
       properties:
         name:
-          type: string
-          enum:
-          - thumbnail
-          - display_webp
-          - display_jpeg
+          $ref: '#/components/schemas/ImageVariantName'
         width:
           type: integer
           minimum: 0
@@ -602,6 +1126,24 @@ components:
               type: string
             message:
               type: string
+    UploadSession:
+      type: object
+      properties:
+        id: *id003
+        filename: *id004
+        contentType: *id004
+        size: *id007
+        offset: *id007
+        tags:
+          type: array
+          items: *id004
+        expiresAt:
+          type: string
+          format: date-time
+        fileId:
+          type: string
+          format: uuid
+          nullable: true
   responses:
     Error400:
       description: Invalid input
@@ -652,6 +1194,12 @@ components:
             example: 60
     Error503:
       description: Storage or usage unavailable
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error409:
+      description: Request conflicts with an existing upload or upload offset
       content:
         application/json:
           schema:

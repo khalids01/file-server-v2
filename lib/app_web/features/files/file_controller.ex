@@ -65,27 +65,10 @@ defmodule AppWeb.FileController do
 
   def preview(conn, %{"id" => id}) do
     with actor when not is_nil(actor) <- App.Accounts.active_user(conn.assigns[:current_user]),
-         {:ok, file} <- App.Storage.download(actor, id) do
-      try do
-        type = if File.stat!(file.path).size <= 10 * 1024 * 1024, do: image_type(file.path)
-
-        if type do
-          conn
-          |> put_resp_header("cache-control", "private, no-store")
-          |> put_resp_header("x-content-type-options", "nosniff")
-          |> put_resp_header("content-security-policy", "default-src 'none'; sandbox")
-          |> send_download({:file, file.path},
-            filename: file.filename,
-            content_type: type,
-            disposition: :inline
-          )
-        else
-          send_resp(conn, 415, "Image preview unavailable")
-        end
-      after
-        if file.temporary?, do: File.rm(file.path)
-      end
+         {:ok, response} <- AppWeb.MediaPreview.serve(conn, actor, id) do
+      response
     else
+      {:error, :unavailable} -> send_resp(conn, 503, "Preview temporarily unavailable")
       _ -> send_resp(conn, 404, "Preview unavailable")
     end
   end

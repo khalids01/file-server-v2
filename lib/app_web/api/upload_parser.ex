@@ -106,6 +106,13 @@ defmodule AppWeb.UploadParser do
 
   defp decode_json_tags(conn, body) do
     case Jason.decode(body) do
+      {:ok, %{"filename" => filename} = map} when is_binary(filename) and map_size(map) in 1..2 ->
+        if Enum.all?(Map.keys(map), &(&1 in ["filename", "tags"])) do
+          %{conn | body_params: map, params: Map.merge(conn.params, map)}
+        else
+          ApiError.send(conn, 400, "INVALID_BODY", "Provide filename or tags only.")
+        end
+
       {:ok, %{"tags" => tags} = map} when map_size(map) == 1 and is_list(tags) ->
         %{conn | body_params: %{"tags" => tags}, params: Map.put(conn.params, "tags", tags)}
 

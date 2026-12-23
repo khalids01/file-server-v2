@@ -1,5 +1,5 @@
 defmodule App.Storage.Connection do
-  @moduledoc "Immutable, user-owned reusable S3 destination with encrypted credentials."
+  @moduledoc "User-owned S3 destination with an immutable location and encrypted, rotatable credentials."
   use Ash.Resource,
     otp_app: :app,
     domain: App.Storage,
@@ -7,7 +7,7 @@ defmodule App.Storage.Connection do
     authorizers: [Ash.Policy.Authorizer],
     notifiers: [App.DashboardNotifier]
 
-  # Connection names are immutable. This reserved name identifies existing and
+  # Connection names and locations are immutable. This reserved name identifies existing and
   # future server-environment credentials; manual creation cannot claim it.
   @server_name "S3 from environment"
   def server_name, do: @server_name
@@ -26,6 +26,10 @@ defmodule App.Storage.Connection do
       accept [:name, :endpoint, :bucket, :region, :credentials]
       change relate_actor(:user)
     end
+
+    update :rotate_credentials do
+      accept [:credentials]
+    end
   end
 
   policies do
@@ -35,7 +39,7 @@ defmodule App.Storage.Connection do
     end
 
     # Only the storage service can create destinations, after validating the active owner and endpoint.
-    policy action_type(:create) do
+    policy action_type([:create, :update]) do
       forbid_if always()
     end
   end

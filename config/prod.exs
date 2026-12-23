@@ -14,8 +14,8 @@ config :app, AppWeb.Endpoint,
   force_ssl: [
     rewrite_on: [:x_forwarded_proto],
     exclude: [
-      # paths: ["/health"],
-      hosts: ["localhost", "127.0.0.1"]
+      # The Docker service name is used for backend calls on the private network.
+      hosts: ["localhost", "127.0.0.1", "file-server", "file-server-v2"]
     ]
   ]
 

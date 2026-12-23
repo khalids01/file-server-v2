@@ -7,6 +7,10 @@ defmodule App.Application do
 
   @impl true
   def start(_type, _args) do
+    if Application.get_env(:app, :verify_local_storage_at_startup, false) do
+      App.Storage.Local.prepare_root!()
+    end
+
     children =
       [
         AppWeb.Telemetry

@@ -86,7 +86,7 @@ config :app,
 # Configure Oban (jobs run in manual/test modes where configured; queues bounded)
 config :app, Oban,
   repo: App.Repo,
-  queues: [image_processing: 2, storage_cleanup: 2],
+  queues: [image_processing: 2, storage_cleanup: 2, storage_transfer: 1],
   plugins: [
     {Oban.Plugins.Pruner, max_age: 60 * 60 * 24 * 7},
     {Oban.Plugins.Cron,
@@ -123,7 +123,7 @@ config :esbuild,
   version: "0.25.4",
   app: [
     args:
-      ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
+      ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --external:/scalar/* --alias:@=.),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ]

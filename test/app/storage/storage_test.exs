@@ -73,6 +73,30 @@ defmodule App.StorageTest do
     assert {:error, _} = Storage.download(owner, file.id)
   end
 
+  test "background copy and move verify bytes and preserve source until completion", %{
+    owner: owner,
+    app: app,
+    source: source
+  } do
+    {:ok, file} = Storage.upload(owner, app.id, source, "transfer.txt", "text/plain")
+
+    target =
+      Ash.create!(App.Applications.Application, %{name: "Target", slug: "target-transfer"},
+        actor: owner
+      )
+
+    assert {:ok, transfer_id} =
+             Storage.Transfer.enqueue(owner, app.id, file.id, target.id, "copy")
+
+    assert :ok = Storage.Transfer.perform(transfer_id)
+    assert [%{fileId: copied, status: "completed"}] = Storage.Transfer.list(owner, app.id)
+    assert {:ok, download} = Storage.download(owner, copied)
+    assert File.read!(download.path) == File.read!(source)
+    assert {:ok, move_id} = Storage.Transfer.enqueue(owner, app.id, file.id, target.id, "move")
+    assert :ok = Storage.Transfer.perform(move_id)
+    assert {:error, _} = Storage.download(owner, file.id)
+  end
+
   test "path traversal and symlink destinations are rejected", %{
     owner: owner,
     app: app,

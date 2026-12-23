@@ -48,8 +48,7 @@ defmodule AppWeb.Layouts do
             <span class="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground"><.icon
               name="hero-server-stack-solid"
               class="size-4"
-            /></span>
-            File Server
+            /></span> File Server
           </.link>
           <.button
             :if={@section}

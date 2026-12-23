@@ -1,0 +1,60 @@
+name: File Server checks
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '0 3 * * *'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      MIX_ENV: test
+      DB_HOST: localhost
+      DB_PORT: '5434'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: '1.20.5'
+          otp-version: '29.1.2'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: mix deps.get
+      - run: mix hex.audit --check-unused-ignores
+      - run: mix format --check-formatted
+      - run: mix precommit
+      - run: mix assets.setup && mix assets.build
+      - run: mix ash.codegen --check
+      - run: node --test test/js/*_test.mjs
+      - run: npx --yes @apidevtools/swagger-cli@4.0.4 validate priv/openapi/file-server.yaml
+  production-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t file-server-v2:ci .
+      - run: docker build -f backup/Dockerfile -t file-server-backup:ci .
+      - run: |
+          docker network create ci-file-server
+          docker run -d --name ci-db --network ci-file-server -e POSTGRES_PASSWORD=ci postgres:18-alpine
+          until docker exec ci-db pg_isready -U postgres; do sleep 1; done
+          docker run -d --name ci-app --network ci-file-server -p 127.0.0.1:4000:4000 \
+            -e DATABASE_URL=postgresql://postgres:ci@ci-db:5432/postgres \
+            -e PHX_HOST=localhost -e PHX_BIND_IP=0.0.0.0 \
+            -e SECRET_KEY_BASE="$(openssl rand -hex 64)" -e TOKEN_SIGNING_SECRET="$(openssl rand -hex 32)" \
+            -e STORAGE_ENCRYPTION_KEY="$(openssl rand -base64 32)" -e EMAIL=ci@example.test -e EMAIL_PASSWORD=fixture \
+            file-server-v2:ci sh -ec 'env -u PHX_SERVER mix ecto.migrate && exec mix phx.server'
+          curl --fail --retry 30 --retry-connrefused --retry-delay 2 http://127.0.0.1:4000/health/ready

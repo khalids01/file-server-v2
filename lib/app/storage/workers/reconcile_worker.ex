@@ -9,8 +9,21 @@ defmodule App.Storage.Workers.ReconcileWorker do
 
   @impl Oban.Worker
   def perform(_job) do
+    App.Storage.ResumableUpload.expire()
     now = DateTime.utc_now()
     stale_before = DateTime.add(now, -15 * 60, :second)
+
+    Repo.query!(
+      "DELETE FROM file_upload_requests WHERE created_at < now() - interval '7 days'",
+      []
+    )
+
+    retention_days = Application.get_env(:app, :trash_retention_days, 30)
+    expiration = DateTime.add(now, -retention_days, :day)
+
+    from(f in StoredFile, where: f.status == "trashed" and f.trashed_at < ^expiration, limit: 100)
+    |> Repo.all()
+    |> Enum.each(&Storage.purge_expired_trash(&1, expiration))
 
     stale_ids =
       from(f in StoredFile,

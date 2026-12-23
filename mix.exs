@@ -47,7 +47,9 @@ defmodule App.MixProject do
       {:open_api_spex, "~> 3.0"},
       {:live_debugger, "~> 1.0", only: [:dev]},
       {:ash_archival, "~> 2.0"},
-      {:ash_admin, "~> 1.0"},
+      {:ash_admin, ">= 1.5.2 and < 2.0.0"},
+      # AshAdmin depends on Cinder; require its authorization fixes.
+      {:cinder, ">= 0.18.2 and < 1.0.0"},
       {:ash_json_api, "~> 1.0"},
       {:ash_authentication_phoenix, "~> 2.0"},
       {:ash_authentication, ">= 4.15.3 and < 5.0.0"},
@@ -55,16 +57,16 @@ defmodule App.MixProject do
       # Remove the override when upstream supports this patched release range.
       {:assent, "~> 0.3.2", override: true},
       {:ash_postgres, "~> 2.0"},
-      {:ash_phoenix, "~> 2.0"},
-      {:ash, ">= 3.40.1 and < 4.0.0"},
+      {:ash_phoenix, ">= 2.3.27 and < 3.0.0"},
+      {:ash, ">= 3.42.1 and < 4.0.0"},
       {:igniter, "~> 0.6", only: [:dev, :test]},
       {:phoenix, "~> 1.8.18"},
       {:phoenix_ecto, "~> 4.5"},
       {:ecto_sql, "~> 3.13"},
-      {:postgrex, ">= 0.0.0"},
+      {:postgrex, ">= 0.23.1"},
       {:phoenix_html, "~> 4.1"},
       {:phoenix_live_reload, "~> 1.2", only: :dev},
-      {:phoenix_live_view, "~> 1.2.16"},
+      {:phoenix_live_view, "~> 1.2.17"},
       {:lazy_html, ">= 0.1.0", only: :test},
       {:phoenix_live_dashboard, "~> 0.8.3"},
       {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
@@ -86,6 +88,7 @@ defmodule App.MixProject do
       {:jason, "~> 1.2"},
       {:dns_cluster, "~> 0.2.0"},
       {:bandit, "~> 1.5"},
+      {:plug, ">= 1.21.0 and < 2.0.0"},
       {:oban, "~> 2.24"},
       {:image, "~> 0.73"}
     ]
@@ -103,8 +106,17 @@ defmodule App.MixProject do
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ash.setup --quiet", "test"],
-      "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
-      "assets.build": ["compile", "tailwind app", "esbuild app"],
+      "assets.setup": [
+        "tailwind.install --if-missing",
+        "esbuild.install --if-missing",
+        "cmd bash scripts/install_scalar.sh"
+      ],
+      "assets.build": [
+        "cmd bash scripts/install_scalar.sh",
+        "compile",
+        "tailwind app",
+        "esbuild app"
+      ],
       "assets.deploy": [
         "tailwind app --minify",
         "esbuild app --minify",

@@ -144,6 +144,9 @@
             {"Settings", "settings"},
             {"API keys", "keys"},
             {"Files", "files"},
+            {"Trash", "trash"},
+            {"Transfers", "transfers"},
+            {"Activity", "activity"},
             {"Usage & recovery", "usage"}
           ]
         }
@@ -584,16 +587,67 @@
         </nav>
       </.card>
     </div>
+    <.card :if={@tab == "trash"} class="p-7" id="application-trash">
+      <h2 class="text-lg font-semibold">Trash</h2>
+      <p class="mt-2 text-sm text-muted-foreground">
+        Files remain recoverable for {Elixir.Application.get_env(:app, :trash_retention_days, 30)} days and continue to count toward storage quota. Showing up to 100 recent items.
+      </p>
+      <p :if={@trashed_files == []} class="mt-6 text-sm text-muted-foreground">Trash is empty.</p>
+      <div
+        :for={file <- @trashed_files}
+        class="mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3"
+      >
+        <div class="min-w-0">
+          <div class="break-all font-medium">{file.filename}</div><div class="text-xs text-muted-foreground">
+            {format_bytes(file.size)}
+          </div>
+        </div>
+        <.button variant="outline" phx-click="restore_file" phx-value-id={file.id}>Restore</.button>
+      </div>
+    </.card>
+    <.card :if={@tab == "transfers"} class="p-7" id="application-transfers">
+      <h2 class="text-lg font-semibold">Transfers</h2>
+      <p class="mt-2 text-sm text-muted-foreground">
+        Transfers copy files to the selected application's current destination. The original is deleted only after a move verifies the copy. The new file has a new ID.
+      </p>
+      <p :if={@transfers == []} class="mt-6 text-sm text-muted-foreground">No transfers yet.</p>
+      <div
+        :for={transfer <- @transfers}
+        class="mt-4 flex flex-wrap items-center justify-between gap-4 border-b border-border pb-3"
+      >
+        <span>{String.capitalize(transfer.mode)} · {transfer.status}</span><span class="text-xs text-muted-foreground">{transfer.fileId ||
+          transfer.id}</span>
+      </div>
+    </.card>
+    <.card :if={@tab == "activity"} class="p-7" id="application-activity">
+      <h2 class="text-lg font-semibold">Recent activity</h2>
+      <p :if={@activity == []} class="mt-6 text-sm text-muted-foreground">
+        No activity recorded yet.
+      </p>
+      <div
+        :for={event <- @activity}
+        class="mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3"
+      >
+        <div>
+          <span class="font-medium">{String.capitalize(event.resourceType)} · {String.replace(
+            event.action,
+            "_",
+            " "
+          )}</span><div class="text-xs text-muted-foreground">{event.resourceId}</div>
+        </div>
+        <span class="text-xs text-muted-foreground">{event.createdAt}</span>
+      </div>
+    </.card>
     <.card :if={@tab == "keys"} class="p-7">
       <h2 class="text-lg font-semibold">API keys</h2>
       <p class="mt-2 text-sm text-muted-foreground">
-        Server-side credentials. Keys expire after 30 days. Maximum 100 recent keys shown.
+        Server-side credentials. Choose a lifetime and rotate keys before expiry. Maximum 100 recent keys shown.
       </p>
       <.form
         for={to_form(%{}, as: :key)}
         id="issue-key"
         phx-submit="issue_key"
-        class="mt-6 grid items-end gap-4 sm:grid-cols-[1fr_1fr_auto]"
+        class="mt-6 grid items-end gap-4 sm:grid-cols-[1fr_1fr_1fr_auto]"
       >
         <.input
           name="key[name]"
@@ -611,6 +665,19 @@
             {"Read only", "read"},
             {"Read & write", "write"},
             {"Read, write & delete", "manage"}
+          ]}
+        />
+        <.input
+          name="key[duration]"
+          label="Lifetime"
+          type="select"
+          value="30"
+          options={[
+            {"7 days", "7"},
+            {"30 days", "30"},
+            {"90 days", "90"},
+            {"180 days", "180"},
+            {"365 days", "365"}
           ]}
         />
         <.button class="mb-2"><.icon name="hero-plus" />Create API key</.button>
@@ -670,13 +737,27 @@
                 <td class="px-4 py-3">
                   <span class="rounded-full border border-border px-2 py-1 text-xs">
                     {cond do
-                      key.revoked_at -> "Revoked"
-                      DateTime.compare(key.expires_at, DateTime.utc_now()) != :gt -> "Expired"
-                      true -> "Active"
+                      key.revoked_at ->
+                        "Revoked"
+
+                      DateTime.compare(key.expires_at, DateTime.utc_now()) != :gt ->
+                        "Expired"
+
+                      DateTime.diff(key.expires_at, DateTime.utc_now(), :day) < 7 ->
+                        "Expiring soon"
+
+                      true ->
+                        "Active"
                     end}
                   </span>
                 </td>
                 <td class="px-4 py-3 text-right">
+                  <.button
+                    :if={!key.revoked_at}
+                    variant="outline"
+                    phx-click="rotate_key"
+                    phx-value-id={key.id}
+                  >Rotate</.button>
                   <.button
                     :if={!key.revoked_at}
                     variant="outline"
@@ -857,8 +938,47 @@
         }>No tags</span>
       </dd>
     </dl>
+    <.form
+      for={to_form(%{"filename" => @file_details.filename})}
+      id="rename-file-form"
+      phx-submit="rename_file"
+      class="mt-5 flex items-end gap-2"
+    >
+      <.input
+        name="filename"
+        value={@file_details.filename}
+        label="Filename"
+        required
+        maxlength="255"
+      />
+      <.button variant="outline">Rename</.button>
+    </.form>
+    <.form
+      for={to_form(%{})}
+      id="transfer-file-form"
+      phx-submit="transfer_file"
+      class="mt-5 grid gap-2 sm:grid-cols-3"
+    >
+      <.input
+        type="select"
+        name="target"
+        label="Destination application"
+        options={Enum.map(@applications, &{&1.name, &1.id})}
+      />
+      <.input
+        type="select"
+        name="mode"
+        label="Operation"
+        options={[{"Copy", "copy"}, {"Move", "move"}]}
+      />
+      <.button variant="outline">Queue transfer</.button>
+    </.form>
     <div class="mt-6 flex gap-2">
-      <.button href={~p"/files/#{@file_details.id}/download"}><.icon name="hero-arrow-down-tray" />Download primary</.button>
+      <.button href={~p"/files/#{@file_details.id}/download"}><.icon name="hero-arrow-down-tray" />Download primary</.button><.button
+        variant="outline"
+        phx-click="trash_file"
+        phx-value-id={@file_details.id}
+      >Move to Trash</.button>
     </div>
   </.dialog>
   <.dialog

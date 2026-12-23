@@ -19,6 +19,9 @@ defmodule AppWeb.DashboardLive do
        editing_file: nil,
        file_tags_input: "",
        files: [],
+       trashed_files: [],
+       transfers: [],
+       activity: [],
        storage_usage: nil,
        account_insights: nil,
        app_insights: nil,
@@ -72,7 +75,7 @@ defmodule AppWeb.DashboardLive do
       end
 
     tab =
-      if params["tab"] in ["settings", "keys", "files", "usage"],
+      if params["tab"] in ["settings", "keys", "files", "trash", "transfers", "activity", "usage"],
         do: params["tab"],
         else: "settings"
 
@@ -531,6 +534,77 @@ defmodule AppWeb.DashboardLive do
     end
   end
 
+  def handle_event("transfer_file", %{"target" => target, "mode" => mode}, socket) do
+    file = socket.assigns.file_details
+    actor = socket.assigns.current_user
+
+    if file do
+      case App.Storage.Transfer.enqueue(
+             actor,
+             socket.assigns.selected_app.id,
+             file.id,
+             target,
+             mode
+           ) do
+        {:ok, _} ->
+          {:noreply,
+           socket
+           |> assign(file_details: nil)
+           |> put_flash(:info, "Transfer queued. Check the Transfers tab.")}
+
+        _ ->
+          {:noreply, put_flash(socket, :error, "Unable to queue transfer")}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("rename_file", %{"filename" => filename}, socket) do
+    file = socket.assigns.file_details
+
+    if file do
+      actor = socket.assigns.current_user
+
+      case App.Storage.update_metadata(actor, socket.assigns.selected_app.id, file.id, %{
+             "filename" => filename
+           }) do
+        {:ok, updated} ->
+          {:noreply,
+           socket
+           |> assign(file_details: updated)
+           |> load_storage()
+           |> put_flash(:info, "File renamed")}
+
+        _ ->
+          {:noreply, put_flash(socket, :error, "Unable to rename this file")}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("trash_file", %{"id" => id}, socket) do
+    case App.Storage.trash(socket.assigns.current_user, socket.assigns.selected_app.id, id) do
+      {:ok, _} ->
+        {:noreply,
+         socket
+         |> assign(file_details: nil)
+         |> load_storage()
+         |> put_flash(:info, "File moved to Trash")}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Unable to move this file to Trash")}
+    end
+  end
+
+  def handle_event("restore_file", %{"id" => id}, socket) do
+    case App.Storage.restore(socket.assigns.current_user, socket.assigns.selected_app.id, id) do
+      {:ok, _} -> {:noreply, socket |> load_storage() |> put_flash(:info, "File restored")}
+      _ -> {:noreply, put_flash(socket, :error, "Unable to restore this file")}
+    end
+  end
+
   def handle_event("delete_file", %{"id" => id}, socket) do
     case Ash.get(App.Storage.StoredFile, id, actor: socket.assigns.current_user) do
       {:ok, %App.Storage.StoredFile{application_id: app_id} = file}
@@ -588,12 +662,32 @@ defmodule AppWeb.DashboardLive do
           socket.assigns.current_user,
           socket.assigns.selected_app.id,
           attrs["name"],
-          scopes
+          scopes,
+          key_duration(attrs["duration"])
         )
 
       socket
       |> assign(:plaintext_key, raw)
       |> put_flash(:info, "Key created. Copy it now; it won't be shown again.")
+      |> load_keys()
+    end)
+  end
+
+  def handle_event("rotate_key", %{"id" => id}, socket) do
+    perform(socket, fn ->
+      actor = socket.assigns.current_user
+      key = Ash.get!(ApplicationKey, id, actor: actor)
+
+      if key.application_id != socket.assigns.selected_app.id or key.revoked_at do
+        raise ArgumentError, "Key is unavailable"
+      end
+
+      {_replacement, raw} =
+        Applications.issue_key!(actor, key.application_id, key.name, key.scopes)
+
+      socket
+      |> assign(:plaintext_key, raw)
+      |> put_flash(:info, "Replacement created. Switch your client, then revoke the old key.")
       |> load_keys()
     end)
   end
@@ -726,6 +820,13 @@ defmodule AppWeb.DashboardLive do
     |> stream(:applications, apps, reset: true)
   end
 
+  defp key_duration(value) do
+    case Integer.parse(value || "30") do
+      {days, ""} when days in [7, 30, 90, 180, 365] -> days
+      _ -> raise ArgumentError, "Invalid key duration"
+    end
+  end
+
   defp load_keys(socket) do
     id = socket.assigns.selected_app.id
 
@@ -743,7 +844,33 @@ defmodule AppWeb.DashboardLive do
     actor = socket.assigns.current_user
     app_id = socket.assigns.selected_app.id
     {:ok, insights} = App.Storage.Insights.application(actor, app_id)
-    socket = assign(socket, app_insights: insights)
+
+    trashed =
+      if socket.assigns.tab == "trash" do
+        App.Storage.StoredFile
+        |> Ash.Query.filter(application_id == ^app_id and status == "trashed")
+        |> Ash.Query.sort(trashed_at: :desc)
+        |> Ash.Query.limit(100)
+        |> Ash.read!(actor: actor)
+      else
+        []
+      end
+
+    transfers =
+      if socket.assigns.tab == "transfers", do: App.Storage.Transfer.list(actor, app_id), else: []
+
+    activity =
+      if socket.assigns.tab == "activity",
+        do: App.Storage.Activity.list(actor, app_id, 1, 50, true),
+        else: []
+
+    socket =
+      assign(socket,
+        app_insights: insights,
+        trashed_files: trashed,
+        transfers: transfers,
+        activity: activity
+      )
 
     case App.Storage.files_page(actor, app_id,
            search: socket.assigns.file_search,

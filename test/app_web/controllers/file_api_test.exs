@@ -93,6 +93,113 @@ defmodule AppWeb.FileApiTest do
     assert Storage.files(owner, app.id) == []
   end
 
+  test "idempotency survives retries and rejects changed requests", %{
+    token: token,
+    owner: owner,
+    app: app
+  } do
+    upload_request = fn bytes ->
+      authorized(token)
+      |> put_req_header("idempotency-key", "retry-upload-1")
+      |> put_req_header("content-type", "multipart/form-data; boundary=serve-boundary")
+      |> post("/api/v2/files", multipart([{"file", "idempotent.txt", bytes}]))
+    end
+
+    first = upload_request.("same bytes") |> json_response(201)
+    second = upload_request.("same bytes") |> json_response(201)
+    assert first["data"]["id"] == second["data"]["id"]
+
+    assert upload_request.("changed") |> json_response(409) |> get_in(["error", "code"]) ==
+             "IDEMPOTENCY_CONFLICT"
+
+    assert length(Storage.files(owner, app.id)) == 1
+    assert :ok = Storage.delete(owner, first["data"]["id"])
+
+    assert upload_request.("same bytes") |> json_response(409) |> get_in(["error", "code"]) ==
+             "IDEMPOTENCY_PENDING"
+  end
+
+  test "rename, trash and restore preserve file identity and quota", %{token: token, owner: owner} do
+    file = upload(token) |> json_response(201) |> Map.fetch!("data")
+    id = file["id"]
+
+    renamed =
+      authorized(token)
+      |> put_req_header("content-type", "application/json")
+      |> patch("/api/v2/files/#{id}", Jason.encode!(%{filename: "renamed.txt"}))
+      |> json_response(200)
+
+    assert renamed["data"]["filename"] == "renamed.txt"
+    quota = App.Storage.Quota.status_for_user(owner.id)
+
+    assert authorized(token)
+           |> post("/api/v2/files/#{id}/trash")
+           |> json_response(200)
+           |> get_in(["data", "trashedAt"])
+
+    assert authorized(token) |> get("/api/v2/files/#{id}") |> json_response(404)
+
+    assert [trashed] =
+             authorized(token)
+             |> get("/api/v2/files/trash")
+             |> json_response(200)
+             |> Map.fetch!("data")
+
+    assert trashed["id"] == id
+    assert App.Storage.Quota.status_for_user(owner.id) == quota
+
+    assert authorized(token)
+           |> post("/api/v2/files/#{id}/restore")
+           |> json_response(200)
+           |> get_in(["data", "id"]) == id
+
+    assert authorized(token) |> get("/api/v2/files/#{id}/content") |> response(200) ==
+             "hello private API"
+  end
+
+  test "resumable upload accepts ordered chunks and finalizes once", %{token: token} do
+    create =
+      authorized(token)
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/v2/uploads", Jason.encode!(%{filename: "resume.txt", size: 6}))
+      |> json_response(201)
+
+    id = create["data"]["id"]
+
+    chunk = fn offset, bytes ->
+      authorized(token)
+      |> put_req_header("upload-offset", to_string(offset))
+      |> put_req_header("content-type", "application/octet-stream")
+      |> patch("/api/v2/uploads/#{id}", bytes)
+    end
+
+    assert chunk.(0, "abc") |> json_response(200) |> get_in(["data", "offset"]) == 3
+    assert chunk.(0, "abc") |> json_response(409)
+    assert chunk.(3, "def") |> json_response(200) |> get_in(["data", "offset"]) == 6
+    result = authorized(token) |> post("/api/v2/uploads/#{id}/complete") |> json_response(200)
+    file_id = result["data"]["fileId"]
+
+    assert authorized(token) |> post("/api/v2/uploads/#{id}/complete") |> json_response(200) ==
+             result
+
+    assert authorized(token) |> get("/api/v2/files/#{file_id}/content") |> response(200) ==
+             "abcdef"
+  end
+
+  test "file activity records completed uploads and excludes unrelated application events", %{
+    token: token
+  } do
+    file = upload(token) |> json_response(201) |> Map.fetch!("data")
+    events = authorized(token) |> get("/api/v2/application/activity") |> json_response(200)
+
+    assert Enum.any?(
+             events["data"],
+             &(&1["resourceId"] == file["id"] and &1["action"] == "uploaded")
+           )
+
+    assert Enum.all?(events["data"], &(&1["resourceType"] == "file"))
+  end
+
   test "same-owner applications cannot list, read, download or delete each other's files", %{
     token: token,
     owner: owner
@@ -472,6 +579,79 @@ defmodule AppWeb.FileApiTest do
       )
 
     assert json_response(oversized, 413)["error"]["code"] == "FILE_TOO_LARGE"
+  end
+
+  test "media preview supports playback ranges and checks authorization and file signatures",
+       ctx do
+    samples = :binary.copy(<<128>>, 80)
+    bytes = byte_size(samples)
+
+    wave =
+      <<"RIFF", 36 + bytes::32-little, "WAVEfmt ", 16::32-little, 1::16-little, 1::16-little,
+        8000::32-little, 8000::32-little, 1::16-little, 8::16-little, "data", bytes::32-little,
+        samples::binary>>
+
+    file = upload(ctx.token, [{"file", "clip.wav", wave}]) |> json_response(201)
+    id = file["data"]["id"]
+    url = "/api/v2/files/#{id}/preview"
+    size = byte_size(wave)
+
+    partial = authorized(ctx.token) |> put_req_header("range", "bytes=0-15") |> get(url)
+    assert response(partial, 206) == binary_part(wave, 0, 16)
+    assert get_resp_header(partial, "content-type") == ["audio/wav"]
+    assert get_resp_header(partial, "content-range") == ["bytes 0-15/#{size}"]
+    assert get_resp_header(partial, "accept-ranges") == ["bytes"]
+
+    browser =
+      build_conn()
+      |> init_test_session(%{})
+      |> AshAuthentication.Phoenix.Plug.store_in_session(ctx.owner)
+      |> put_req_header("range", "bytes=-2")
+      |> get("/files/#{id}/preview")
+
+    assert response(browser, 206) == <<128, 128>>
+
+    video = <<24::32, "ftyp", "isom", 0::32, "isom", "mp42", 8::32, "mdat">>
+    clip = upload(ctx.token, [{"file", "clip.mp4", video}]) |> json_response(201)
+    video_id = clip["data"]["id"]
+    video_response = authorized(ctx.token) |> get("/api/v2/files/#{video_id}/preview")
+    assert response(video_response, 200) == video
+    assert get_resp_header(video_response, "content-type") == ["video/mp4"]
+
+    signed_in =
+      build_conn()
+      |> init_test_session(%{})
+      |> AshAuthentication.Phoenix.Plug.store_in_session(ctx.owner)
+
+    assert {:ok, view, _} =
+             Phoenix.LiveViewTest.live(
+               signed_in,
+               "/dashboard/applications/#{ctx.app.id}?tab=files"
+             )
+
+    for {file_id, element} <- [{id, "audio"}, {video_id, "video"}] do
+      view
+      |> Phoenix.LiveViewTest.element("#file-details-#{file_id}")
+      |> Phoenix.LiveViewTest.render_click()
+
+      assert Phoenix.LiveViewTest.has_element?(
+               view,
+               "#file-playback #{element}[controls][src='/files/#{file_id}/preview']"
+             )
+    end
+
+    rejected = authorized(ctx.token) |> put_req_header("range", "bytes=#{size}-") |> get(url)
+    assert response(rejected, 416) == ""
+    assert get_resp_header(rejected, "content-range") == ["bytes */#{size}"]
+    assert build_conn() |> get(url) |> response(401)
+    assert build_conn() |> get("/files/#{id}/preview") |> response(404)
+
+    spoofed =
+      upload(ctx.token, [{"file", "spoof.mp4", "<html>not video</html>"}]) |> json_response(201)
+
+    assert authorized(ctx.token)
+           |> get("/api/v2/files/#{spoofed["data"]["id"]}/preview")
+           |> response(415)
   end
 
   test "image preview routes enforce key scopes, application and session ownership", ctx do

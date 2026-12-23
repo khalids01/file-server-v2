@@ -93,6 +93,8 @@ An unverified claim cannot register/link an account, and a different GitHub subj
 cannot silently replace an already linked provider identity. Returning GitHub users
 resolve by their stable provider ID. Provider access/refresh tokens are discarded.
 
+For production setup and private backend connections, see [VPS deployment](docs/deployment.md).
+
 ## File Server API
 
 Open `/docs` on your File Server instance for the Scalar API reference. The
@@ -109,7 +111,7 @@ application-scoped admin file manager and public file viewing.
 - `/dashboard/files/buckets`: full connected-bucket browsing, folders, previews and downloads.
 - `/dashboard/storage`: read-only local/S3 object browser; saving S3 opens its bucket immediately.
 - `/dashboard/applications/:id`: application name/settings; `?tab=keys` manages scoped,
-  thirty-day keys; `?tab=files` uploads, lists, downloads and deletes private files.
+  configurable-lifetime keys; `?tab=files` uploads, lists, downloads and deletes private files.
 - `/dashboard/profile`: full-width profile editor; GitHub or email-code sign-in.
 - `/dashboard/admin`: operator-only user list, ban/unban and signup toggle.
 
@@ -135,11 +137,19 @@ curl -H "Authorization: Bearer $SERVE_APPLICATION_KEY" \
 ```
 
 This returns the authorized application identity and `storage_ready: true`.
-Keys do not authenticate browsers; requests carrying Origin are rejected. The
-self-only `/api/json/users` API now uses the existing GitHub/OTP browser session,
+Keep application keys on your backend. For interactive testing, Scalar accepts
+a scoped key from the same File Server origin. The self-only `/api/json/users` API now uses the existing GitHub/OTP browser session,
 not personal bearer credentials. OpenAPI remains at `/api/json/open_api`.
 `/admin`, `/dev/dashboard`, `/dev/mailbox` and LiveDebugger are development tools;
 the product admin is `/dashboard/admin`.
+
+## Media previews
+
+File details show JPEG, PNG/APNG, GIF, WebP, AVIF, BMP and ICO images, and offer
+native playback for MP4, WebM, Ogg video, QuickTime, MP3, WAV, FLAC, M4A, AAC,
+Ogg/Opus and WebM audio where the browser supports the codec. Unsupported formats
+can still be downloaded. Optimized variants remain available for supported
+static JPEG, PNG and WebP uploads.
 
 ## Storage environment
 
@@ -175,8 +185,7 @@ The Storage browser additionally needs bucket ListBucket permission at bucket ro
 **Test current storage** writes, checks and deletes a tiny object in the app's
 namespace; it does not list or import existing bucket contents. Changing the
 default destination affects new uploads only. Existing files retain their
-original destination and encrypted credential snapshot. Connection records are
-immutable in this milestone; key rotation and destination removal remain future work.
+original destination and encrypted credential snapshot. Storage locations remain immutable; rotate credentials for manually configured connections via Storage.
 
 Downloads require the owning user's active session and are attachments, never
 public static URLs. S3 downloads stream into a bounded temporary file and are
@@ -203,7 +212,7 @@ mix ash.codegen --check
 node --test test/js/*_test.mjs
 ```
 
-Verified: **201 Elixir tests + 16 JavaScript tests**, warnings-as-errors app
+Verified: **209 Elixir tests + 16 JavaScript tests**, warnings-as-errors app
 compilation, assets and schema consistency. Coverage includes two-connection OTP
 consumption, failed mail revocation, TLS configuration, trusted/untrusted GitHub
 email linking, disabled routes, application ownership isolation, bans, key revocation and persisted
@@ -232,10 +241,8 @@ Account-wide quotas, durable recovery and private image variants are implemented
 
 Production additionally needs DATABASE_URL, SECRET_KEY_BASE, TOKEN_SIGNING_SECRET,
 PHX_HOST, SMTP credentials and a persistent encryption key. Configure HTTPS/proxy
-and database TLS for your deployment; do not switch v1 production traffic yet.
-Existing Assent Apple-auth and Cloak AES-CTR advisories do not concern enabled
-providers/ciphers here; the app uses GitHub and AES-GCM. Recheck compatibility and
-advisories before future dependency/provider changes.
+and database TLS where traffic crosses untrusted networks. V2 deploys independently of v1.
+Recheck dependency advisories before deployment and provider changes.
 
 Account creation is available at `/register` with name and email verification,
 or GitHub OAuth. Sign-in links to registration. The shared `<.user_menu user={@current_user} />`

@@ -38,6 +38,8 @@ defmodule App.Storage.S3 do
   end
 
   def request(connection, method, key \\ nil, opts \\ []) do
+    {expected_range, opts} = Keyword.pop(opts, :expected_range)
+
     with {:ok, endpoint} <- App.Storage.Endpoint.validate(connection.endpoint),
          {:ok, plaintext} <- App.Vault.decrypt(connection.credentials),
          {:ok, credentials} <- Jason.decode(plaintext) do
@@ -73,9 +75,20 @@ defmodule App.Storage.S3 do
       options = Keyword.merge(options, Application.get_env(:app, :storage_s3_request_options, []))
 
       case App.Monitoring.s3_request(Keyword.merge(options, opts), s3_operation(method)) do
-        {:ok, %{private: %{oversize: true}}} -> {:error, :unavailable}
-        {:ok, %{status: status}} when status in 200..299 -> :ok
-        _ -> {:error, :unavailable}
+        {:ok, %{private: %{oversize: true}}} ->
+          {:error, :unavailable}
+
+        {:ok, response} when not is_nil(expected_range) ->
+          if response.status == 206 and
+               Req.Response.get_header(response, "content-range") == [expected_range],
+             do: :ok,
+             else: {:error, :unavailable}
+
+        {:ok, %{status: status}} when status in 200..299 ->
+          :ok
+
+        _ ->
+          {:error, :unavailable}
       end
     else
       _ -> {:error, :unavailable}
@@ -100,7 +113,17 @@ defmodule App.Storage.S3 do
         ]
       )
 
-  def download(connection, key, destination, expected_size) do
+  def download(connection, key, destination, expected_size),
+    do: download_to(connection, key, destination, expected_size, [])
+
+  def download_range(connection, key, destination, first, last, total) do
+    download_to(connection, key, destination, last - first + 1,
+      headers: [{"range", "bytes=#{first}-#{last}"}],
+      expected_range: "bytes #{first}-#{last}/#{total}"
+    )
+  end
+
+  defp download_to(connection, key, destination, expected_size, opts) do
     {:ok, io} = File.open(destination, [:write, :binary, :exclusive])
 
     try do
@@ -117,7 +140,7 @@ defmodule App.Storage.S3 do
         end
       end
 
-      result = request(connection, :get, key, into: into)
+      result = request(connection, :get, key, Keyword.put(opts, :into, into))
       File.close(io)
 
       if result == :ok and File.stat!(destination).size == expected_size,

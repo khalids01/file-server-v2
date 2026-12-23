@@ -31,12 +31,41 @@ defmodule AppWeb.ApplicationApiController do
     do:
       AppWeb.ApiError.send(conn, 400, "INVALID_QUERY", "This route accepts no query parameters.")
 
+  def transfers(conn, params) when map_size(params) == 0 do
+    auth = conn.assigns.application_auth
+    json(conn, %{data: App.Storage.Transfer.list(auth.user, auth.application.id, true)})
+  end
+
+  def transfers(conn, _),
+    do:
+      AppWeb.ApiError.send(conn, 400, "INVALID_QUERY", "This route accepts no query parameters.")
+
+  def activity(conn, params) do
+    auth = conn.assigns.application_auth
+
+    with true <- Enum.all?(Map.keys(params), &(&1 in ["page", "limit"])),
+         {page, ""} when page in 1..100_000 <- Integer.parse(Map.get(params, "page", "1")),
+         {limit, ""} when limit in 1..100 <- Integer.parse(Map.get(params, "limit", "50")) do
+      json(conn, %{
+        data: App.Storage.Activity.list(auth.user, auth.application.id, page, limit),
+        pagination: %{page: page, limit: limit}
+      })
+    else
+      _ -> AppWeb.ApiError.send(conn, 400, "INVALID_QUERY", "Use page >= 1 and limit 1-100.")
+    end
+  end
+
   def show(conn, _) do
-    %{application: app, key: key} = conn.assigns.application_auth
+    %{application: app, key: key, user: user} = conn.assigns.application_auth
 
     json(conn, %{
-      data: %{id: app.id, name: app.name, scopes: key.scopes},
-      storage_ready: true,
+      data: %{
+        id: app.id,
+        name: app.name,
+        scopes: key.scopes,
+        keyExpiresAt: DateTime.to_iso8601(key.expires_at)
+      },
+      storage_ready: App.Storage.storage_ready?(user, app),
       api_version: "v2",
       sdk_v1_compatible: false
     })

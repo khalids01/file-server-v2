@@ -1,0 +1,113 @@
+services:
+  file-server-v2:
+    build: .
+    init: true
+    restart: unless-stopped
+    environment:
+      PORT: "4000"
+      PHX_BIND_IP: 0.0.0.0
+      LOCAL_STORAGE_PATH: /data/files
+      PHX_SERVER: "true"
+      DATABASE_URL: ${DATABASE_URL:-}
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:-}
+      TOKEN_SIGNING_SECRET: ${TOKEN_SIGNING_SECRET:-}
+      PHX_HOST: ${PHX_HOST:-}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
+      STORAGE_ENCRYPTION_KEY: ${STORAGE_ENCRYPTION_KEY:-}
+      CLOAK_KEY: ${CLOAK_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      EMAIL: ${EMAIL:-}
+      EMAIL_PASSWORD: ${EMAIL_PASSWORD:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_ALLOWED_HOSTS: ${S3_ALLOWED_HOSTS:-}
+      MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-50}
+      NEXT_PUBLIC_MAX_FILE_SIZE: ${NEXT_PUBLIC_MAX_FILE_SIZE:-}
+    command: ["sh", "-ec", "env -u PHX_SERVER mix ecto.migrate && exec mix phx.server"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - file_storage:/data/files
+    mem_limit: ${FILE_SERVER_MEMORY_LIMIT:-1g}
+    cpus: ${FILE_SERVER_CPUS:-2}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4000/health/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    networks:
+      - backend
+      - dokploy-network
+  postgres:
+    image: postgres:18-alpine
+    init: true
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_slot_wal_keep_size=512MB"]
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - backend
+  backup:
+    build:
+      context: .
+      dockerfile: backup/Dockerfile
+    init: true
+    restart: unless-stopped
+    depends_on:
+      file-server-v2:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      BACKUP_DATABASE_ID: file_server_v2
+      BACKUP_GIT_REMOTE: ${BACKUP_GIT_REMOTE:?Set BACKUP_GIT_REMOTE}
+      BACKUP_SSH_KEY_B64: ${BACKUP_SSH_KEY_B64:?Set backup deploy key}
+      BACKUP_KNOWN_HOSTS_B64: ${BACKUP_KNOWN_HOSTS_B64:?Set known hosts}
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:?Set encryption recipient}
+      DOLTGRES_PASSWORD: ${DOLTGRES_PASSWORD:?Set backup database password}
+      RESTIC_PASSWORD: ${RESTIC_PASSWORD:?Set file backup password}
+      BACKUP_LOCAL_FILES: /files
+      BACKUP_INTERVAL_SECONDS: "900"
+    volumes:
+      - backup_data:/backups
+      - file_storage:/files:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import pathlib,time; p=pathlib.Path('/backups'); assert time.time()-int((p/'last-success').read_text()) < 1800; assert time.time()-int((p/'last-file-success').read_text()) < 108000"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+    networks:
+      - backend
+    mem_limit: 512m
+    cpus: 1
+volumes:
+  file_storage:
+  postgres_data:
+  backup_data:
+networks:
+  backend:
+  dokploy-network:
+    external: true

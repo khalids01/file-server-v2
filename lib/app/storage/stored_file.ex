@@ -50,9 +50,14 @@ defmodule App.Storage.StoredFile do
       accept [:tags]
     end
 
+    update :update_metadata do
+      accept [:tags, :filename]
+    end
+
     update :internal_update do
       accept [
         :status,
+        :trashed_at,
         :processing_state,
         :processing_error,
         :reserved_bytes,
@@ -95,6 +100,7 @@ defmodule App.Storage.StoredFile do
     attribute :object_key, :string, allow_nil?: false, sensitive?: true
     attribute :tags, {:array, :string}, allow_nil?: false, default: []
     attribute :status, :string, allow_nil?: false, default: "ready"
+    attribute :trashed_at, :utc_datetime_usec
     attribute :processing_state, :string, allow_nil?: false, default: "not_applicable"
     attribute :processing_error, :string
     attribute :reserved_bytes, :integer, allow_nil?: false, default: 0, constraints: [min: 0]

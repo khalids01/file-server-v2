@@ -1,5 +1,37 @@
-# Dependency security review — updated 2026-12-12
+# Dependency security review — updated 2026-12-23
 
+## December 23 recheck
+
+Hex reported EEF-CVE-2026-155471 in Plug 1.20.6. Upgraded to 1.21.0 and required the patched version in `mix.exs`.
+
+## December 21 recheck
+
+Hex reported 13 advisories across six packages, including the retirement of
+Postgrex 0.23.0. Published fixes were verified against OSV and the lockfile now
+uses compatible patched releases:
+
+| Package | Previous | Updated |
+| --- | --- | --- |
+| ash | 3.41.0 | 3.42.1 |
+| ash_admin | 1.4.0 | 1.5.2 |
+| ash_phoenix | 2.3.26 | 2.3.27 |
+| cinder | 0.18.1 | 0.18.2 |
+| phoenix_live_view | 1.2.16 | 1.2.18 |
+| postgrex | 0.23.0 | 0.23.1 |
+
+Minimum dependency versions now require the security fixes, including Cinder
+as a dependency of AshAdmin. The LiveView minimum is 1.2.17, which contains the
+three reported fixes. Both `mix deps.get` and `mix hex.audit --check-unused-ignores`
+completed successfully with no retired packages or advisories. `mix precommit`
+passed all 202 tests against disposable PostgreSQL 18. The 16 JavaScript tests,
+asset build and Ash codegen check also passed. Existing multipart deprecation
+warnings are still emitted by Plug.
+
+## December 13 recheck
+
+The Hex audit flagged six advisories in Mint 1.11.0. The lockfile now uses
+Mint 1.12.0. A fresh `mix hex.audit` reported no retired packages or security
+advisories.
 
 ## December 12 recheck
 

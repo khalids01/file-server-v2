@@ -26,10 +26,11 @@ defmodule AppWeb.ApplicationAuth do
         case App.Applications.authenticate_key(credential(conn), nil) do
           {:ok, %{key: key} = auth} ->
             scope =
-              case conn.method do
-                "POST" -> "files:write"
-                "PATCH" -> "files:write"
-                "DELETE" -> "files:delete"
+              case {Enum.take(conn.path_info, 3), conn.method, List.last(conn.path_info)} do
+                {["api", "v2", "uploads"], _, _} -> "files:write"
+                {_, "POST", "trash"} -> "files:delete"
+                {_, method, _} when method in ["POST", "PATCH"] -> "files:write"
+                {_, "DELETE", _} -> "files:delete"
                 _ -> "files:read"
               end
 
