@@ -21,7 +21,8 @@ services:
       KUMA_URL: http://kuma:3001
     volumes:
       - ./setup.cjs:/opt/kuma/setup.cjs:ro
-    command: ["sh", "-ec", "npm install --prefix /tmp/kuma socket.io-client@4.8.3 && NODE_PATH=/tmp/kuma/node_modules node /opt/kuma/setup.cjs"]
+      - kuma_data:/setup-data
+    command: ["sh", "-ec", "(npm install --prefix /tmp/kuma socket.io-client@4.8.3 && NODE_PATH=/tmp/kuma/node_modules node /opt/kuma/setup.cjs) > /setup-data/provision.log 2>&1"]
     networks:
       - dokploy-network
 volumes:
