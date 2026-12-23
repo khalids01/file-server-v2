@@ -4,12 +4,15 @@ import argparse
 import base64
 import gzip
 import hashlib
+import http.server
 import json
 import os
 import pathlib
 import re
 import subprocess
 import tempfile
+import threading
+import shutil
 import time
 from urllib.parse import urlsplit, unquote
 
@@ -166,6 +169,33 @@ def backup_files(settings):
     print("Encrypted local file backup verified", flush=True)
 
 
+def serve_health(settings):
+    data = pathlib.Path(settings["BACKUP_DATA_DIR"])
+    class HealthHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            try:
+                if self.path == "/health":
+                    healthy = time.time() - int((data / "last-success").read_text()) < 1800
+                    if settings.get("BACKUP_LOCAL_FILES"):
+                        healthy = healthy and time.time() - int((data / "last-file-success").read_text()) < 108000
+                elif self.path == "/disk":
+                    disk = shutil.disk_usage(data)
+                    healthy = disk.free >= 1024**3 and disk.free / disk.total >= 0.1
+                else:
+                    self.send_error(404)
+                    return
+            except (OSError, ValueError):
+                healthy = False
+            self.send_response(200 if healthy else 503)
+            self.end_headers()
+            self.wfile.write(b"ok" if healthy else b"unavailable")
+        def log_message(self, *args):
+            pass
+    server = http.server.ThreadingHTTPServer(("0.0.0.0", 9101), HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
@@ -174,6 +204,7 @@ def main():
     settings = dict(os.environ)
     settings.setdefault("BACKUP_DATA_DIR", "/backups")
     process, env, name = prepare(settings)
+    health = None if args.once or args.restore else serve_health(settings)
     try:
         if args.restore:
             restore(settings, env, name, args.restore)
@@ -190,6 +221,8 @@ def main():
                 break
             time.sleep(int(settings.get("BACKUP_INTERVAL_SECONDS", "900")))
     finally:
+        if health:
+            health.shutdown()
         process.terminate()
         process.wait(timeout=15)
 

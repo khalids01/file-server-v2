@@ -167,3 +167,14 @@ docker run --rm --entrypoint /bin/promtool -v "$PWD/monitoring:/config:ro" -w /c
   prom/prometheus@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 \
   test rules alerts.test.yml
 ```
+
+## Dokploy: simple production monitoring
+
+The optional `monitoring/kuma/compose.yaml` deploys Uptime Kuma with the setup
+script. Set a dedicated admin username and password, and connect its monitor
+container to the File Server Compose backend network. The setup checks HTTPS
+readiness, private PostgreSQL reachability, backup recency and available disk space.
+The backup and disk endpoints expose only health status on the private network.
+Expose the dashboard through an HTTPS Dokploy domain after administrator setup.
+Configure a notification destination in Kuma when you have the recipient details;
+Prometheus/Grafana remains available for detailed metrics.
