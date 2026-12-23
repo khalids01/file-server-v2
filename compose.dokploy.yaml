@@ -37,6 +37,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      restore-database:
+        condition: service_completed_successfully
     volumes:
       - file_storage:/data/files
     mem_limit: ${FILE_SERVER_MEMORY_LIMIT:-1g}
@@ -66,6 +68,27 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+    networks:
+      - backend
+  restore-database:
+    build:
+      context: .
+      dockerfile: backup/Dockerfile
+    init: true
+    restart: "no"
+    command: ["--restore-on-start"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      RESTORE_DATABASE_ON_START: ${RESTORE_DATABASE_ON_START:-false}
+      BACKUP_DATABASE_ID: file_server_v2
+      BACKUP_GIT_REMOTE: ${BACKUP_GIT_REMOTE:?Set BACKUP_GIT_REMOTE}
+      BACKUP_SSH_KEY_B64: ${BACKUP_SSH_KEY_B64:?Set backup deploy key}
+      BACKUP_KNOWN_HOSTS_B64: ${BACKUP_KNOWN_HOSTS_B64:?Set known hosts}
+      DOLTGRES_PASSWORD: ${DOLTGRES_PASSWORD:?Set backup database password}
+      BACKUP_AGE_IDENTITY_B64: ${BACKUP_AGE_IDENTITY_B64:-}
     networks:
       - backend
   backup:

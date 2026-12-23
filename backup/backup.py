@@ -36,7 +36,7 @@ def literal(value):
     return "'" + value.replace("'", "''") + "'"
 
 
-def prepare(settings):
+def prepare(settings, *, require_snapshot=False):
     data = pathlib.Path(settings["BACKUP_DATA_DIR"])
     data.mkdir(parents=True, exist_ok=True)
     ssh = data / "ssh"
@@ -65,21 +65,36 @@ def prepare(settings):
     else:
         process.terminate()
         raise RuntimeError("Doltgres failed to start")
-    name = settings["BACKUP_DATABASE_ID"]
-    if not re.fullmatch(r"[a-z][a-z0-9_]{0,49}", name):
-        raise ValueError("invalid database identifier")
-    ref = "refs/dolt/" + name.replace("_", "-")
-    remote = settings["BACKUP_GIT_REMOTE"]
-    if not sql("postgres", f"SELECT datname FROM pg_database WHERE datname={literal(name)};", env):
-        git_url = remote.removeprefix("git+")
-        existing = run(["git", "ls-remote", git_url, ref], env=env)
-        if existing:
-            sql("postgres", f"SELECT dolt_clone('--ref', {literal(ref)}, {literal(remote)}, {literal(name)});", env)
-        else:
-            sql("postgres", f"CREATE DATABASE {name};", env)
-            sql(name, f"SELECT dolt_remote('add', '--ref', {literal(ref)}, 'origin', {literal(remote)});", env)
-    sql(name, "CREATE TABLE IF NOT EXISTS backup_chunks (digest text PRIMARY KEY, ciphertext text NOT NULL); CREATE TABLE IF NOT EXISTS backup_snapshots (created_at timestamptz NOT NULL, digest text PRIMARY KEY, manifest text NOT NULL);", env)
+    try:
+        name = settings["BACKUP_DATABASE_ID"]
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,49}", name):
+            raise ValueError("invalid database identifier")
+        ref = "refs/dolt/" + name.replace("_", "-")
+        remote = settings["BACKUP_GIT_REMOTE"]
+        if not sql("postgres", f"SELECT datname FROM pg_database WHERE datname={literal(name)};", env):
+            git_url = remote.removeprefix("git+")
+            existing = run(["git", "ls-remote", git_url, ref], env=env)
+            if existing:
+                sql("postgres", f"SELECT dolt_clone('--ref', {literal(ref)}, {literal(remote)}, {literal(name)});", env)
+            elif require_snapshot:
+                raise RuntimeError("no remote database backup found")
+            else:
+                sql("postgres", f"CREATE DATABASE {name};", env)
+                sql(name, f"SELECT dolt_remote('add', '--ref', {literal(ref)}, 'origin', {literal(remote)});", env)
+        if not require_snapshot:
+            sql(name, "CREATE TABLE IF NOT EXISTS backup_chunks (digest text PRIMARY KEY, ciphertext text NOT NULL); CREATE TABLE IF NOT EXISTS backup_snapshots (created_at timestamptz NOT NULL, digest text PRIMARY KEY, manifest text NOT NULL);", env)
+    except Exception:
+        process.terminate()
+        process.wait(timeout=15)
+        raise
     return process, env, name
+
+
+def postgres_connection(settings):
+    source = urlsplit(settings["DATABASE_URL"])
+    env = dict(os.environ, PGHOST=source.hostname, PGPORT=str(source.port or 5432),
+               PGUSER=unquote(source.username), PGPASSWORD=unquote(source.password))
+    return unquote(source.path.lstrip("/")), env
 
 
 def snapshot(settings, env, name):
@@ -88,11 +103,9 @@ def snapshot(settings, env, name):
         path = pathlib.Path(temp) / "database.sql"
         # A stable, private restrict key keeps otherwise unchanged SQL dumps identical.
         restrict_key = hashlib.sha256(settings["DOLTGRES_PASSWORD"].encode()).hexdigest()
-        source = urlsplit(settings["DATABASE_URL"])
-        pg_env = dict(os.environ, PGHOST=source.hostname, PGPORT=str(source.port or 5432),
-                      PGUSER=unquote(source.username), PGPASSWORD=unquote(source.password))
+        database, pg_env = postgres_connection(settings)
         run(["pg_dump", "--no-owner", "--no-privileges", "--format=plain", "--restrict-key", restrict_key,
-             "--file", str(path), "--dbname", unquote(source.path.lstrip("/"))], env=pg_env)
+             "--file", str(path), "--dbname", database], env=pg_env)
         hasher = hashlib.sha256()
         with path.open("rb") as fp:
             for chunk in iter(lambda: fp.read(CHUNK_SIZE), b""):
@@ -148,6 +161,53 @@ def restore(settings, env, name, target):
     print("Encrypted database backup restored and verified", flush=True)
 
 
+def restore_on_start(settings):
+    enabled = settings.get("RESTORE_DATABASE_ON_START", "false")
+    if enabled == "false":
+        print("Startup database restore disabled", flush=True)
+        return
+    if enabled != "true":
+        raise ValueError("RESTORE_DATABASE_ON_START must be true or false")
+
+    database, pg_env = postgres_connection(settings)
+    psql = ["psql", "-X", "-v", "ON_ERROR_STOP=1", "--dbname", database]
+    # A normal freshly initialized PostgreSQL database contains only system objects.
+    empty = run(psql + ["-qAt", "-c", """
+        SELECT NOT EXISTS (
+          SELECT 1 FROM pg_namespace WHERE nspname NOT IN ('public', 'information_schema')
+            AND nspname NOT LIKE 'pg_%'
+          UNION ALL
+          SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace
+          UNION ALL
+          SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+          UNION ALL
+          SELECT 1 FROM pg_extension WHERE extname <> 'plpgsql'
+          UNION ALL
+          SELECT 1 FROM pg_type WHERE typnamespace = 'public'::regnamespace
+        );
+    """], env=pg_env).decode().strip()
+    if empty != "t":
+        raise RuntimeError("startup restore requires an empty database; disable restore for normal redeploys")
+
+    # Always clone the latest remote ref into disposable state, with no write operation on GitHub.
+    with tempfile.TemporaryDirectory(prefix="file-server-restore-") as temp:
+        root = pathlib.Path(temp)
+        identity = root / "identity.age"
+        identity.write_bytes(base64.b64decode(settings["BACKUP_AGE_IDENTITY_B64"], validate=True))
+        identity.chmod(0o600)
+        restore_settings = dict(settings, BACKUP_DATA_DIR=str(root / "doltgres"),
+                                BACKUP_AGE_IDENTITY_FILE=str(identity))
+        process, env, name = prepare(restore_settings, require_snapshot=True)
+        try:
+            target = root / "restored.sql"
+            restore(restore_settings, env, name, target)
+            run(psql + ["--single-transaction", "--file", str(target)], env=pg_env)
+            print("Startup database restore completed", flush=True)
+        finally:
+            process.terminate()
+            process.wait(timeout=15)
+
+
 def backup_files(settings):
     source = settings.get("BACKUP_LOCAL_FILES")
     if not source:
@@ -200,9 +260,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--restore", metavar="SQL_FILE")
+    parser.add_argument("--restore-on-start", action="store_true")
     args = parser.parse_args()
     settings = dict(os.environ)
     settings.setdefault("BACKUP_DATA_DIR", "/backups")
+    if args.restore_on_start:
+        restore_on_start(settings)
+        return
     process, env, name = prepare(settings)
     health = None if args.once or args.restore else serve_health(settings)
     try:

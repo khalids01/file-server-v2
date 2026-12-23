@@ -105,3 +105,41 @@ Use `compose.dokploy.yaml` for the Dokploy deployment. PostgreSQL has its own pe
 The backup container creates a change-detected PostgreSQL dump every 15 minutes, encrypts content-addressed chunks with age and commits/pushes through Doltgres to its own Git ref in the private database backup repository. PostgreSQL's `citext` extension prevents direct Doltgres schema import, so recovery uses encrypted full PostgreSQL dumps. The age identity stays off the VPS. Configure `BACKUP_GIT_REMOTE`, `BACKUP_SSH_KEY_B64`, `BACKUP_KNOWN_HOSTS_B64`, `BACKUP_AGE_RECIPIENT`, `DOLTGRES_PASSWORD` and `RESTIC_PASSWORD`. The Git SSH key is dedicated to the private backup repo. Backup failure or repository-size limit makes the backup healthcheck unhealthy. Local file storage is encrypted daily through restic; configure a separate off-host restic repository for host-loss recovery. Local file and database snapshots are independent and must be reconciled after restoration.
 
 Restore database snapshots with `backup/backup.py --restore restored.sql` in a disposable environment with the original age identity. Import only into a new PostgreSQL database and compare counts, file bytes and authorization. Retain the age identity, restic password, vault key and application secrets securely off the VPS. S3 objects need a provider-side retention or separate backup strategy.
+
+### Restore from GitHub on a new host
+
+The same `compose.dokploy.yaml` can restore the latest committed database snapshot
+before migrating or starting the app. On a fresh host, provide the normal production
+application and database settings (including the original storage encryption key)
+and the existing backup configuration. The PostgreSQL password can be new if the
+new `DATABASE_URL` matches it.
+
+Set these recovery-only environment variables in the new deployment:
+
+```sh
+RESTORE_DATABASE_ON_START=true
+BACKUP_AGE_IDENTITY_B64=<base64-encoded-original-age-private-key-file>
+```
+
+Encode the original age identity file using `base64 -w0 /secure/path/backup-age.key`.
+Use the existing `BACKUP_GIT_REMOTE`, `BACKUP_SSH_KEY_B64`,
+`BACKUP_KNOWN_HOSTS_B64`, `DOLTGRES_PASSWORD`, `BACKUP_AGE_RECIPIENT`, and
+`RESTIC_PASSWORD`. The SSH key authenticates the private GitHub repo and the age
+identity decrypts the database. Restore clones the project's `refs/dolt/file-server-v2`
+ref, verifies every decrypted chunk and the complete dump, and imports it into an
+empty PostgreSQL database in a single transaction. Missing snapshots, invalid keys,
+corrupt backups and nonempty databases prevent the app from starting. Restore is
+disabled by default.
+
+For migration, stop writers on the old deployment and confirm its final backup has
+been pushed before starting the new one. Use only one active backup writer for this
+Git ref. After the new app is healthy and its data is verified, set
+`RESTORE_DATABASE_ON_START=false`, remove `BACKUP_AGE_IDENTITY_B64` from the
+server environment, and recreate the compose services. Retain the age identity
+securely off the server. For a host without Dokploy, create an external network named
+`dokploy-network` and attach the reverse proxy to it, or use a Compose override to
+publish the app port on loopback. PostgreSQL and backup storage remain private.
+
+This restores database records. Restore local uploaded file bytes separately from
+an off-host restic snapshot or the old file volume before accepting requests for those
+files. Preserve S3 configuration and objects where applicable.
